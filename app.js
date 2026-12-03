@@ -237,8 +237,9 @@ $('delRec').addEventListener('click', () => {
 // ---------- item editor ----------
 const ed = $('ed');
 // The iPhone's own Scan Text reads a label straight into a field, no photo needed. The tip stays until it's hidden.
+// tipScan, not the first tip's tipLive: that tip didn't say Scan Text is inside AutoFill, so this one shows even where it was hidden.
 const IOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-$('tip-live-x').addEventListener('click', () => { S.tipLive = 1; saveLocal(); $('tip-live').hidden = true; });
+$('tip-live-x').addEventListener('click', () => { S.tipScan = 1; saveLocal(); $('tip-live').hidden = true; });
 // edBatch: the sheet holds a batch. edUnits: its serials while editing. edOmit: fields left out of it. edRun: which opening of the sheet.
 let edRec = null, edItem = null, edStart = '', edBatch = false, edUnits = [], edOmit = new Set(), edRun = 0;
 function openEditor(rid, iid, preset, asBatch) {
@@ -252,7 +253,7 @@ function openEditor(rid, iid, preset, asBatch) {
   ITEM.forEach(k => { $('i-' + k).value = (it ? it[k] : preset && preset[k]) || ''; });
   $('u-next').value = '';
   $('ed-del').hidden = !it;
-  $('tip-live').hidden = !IOS || !!S.tipLive;
+  $('tip-live').hidden = !IOS || !!S.tipScan;
   $('ed-save').textContent = it ? l.save : l.saveDone; // a new item saves, then opens the WhatsApp message
   syncMode(); itemInput();
   edStart = JSON.stringify(readItem());
@@ -527,6 +528,7 @@ function applyLang() {
   document.querySelectorAll('[data-t]').forEach(el => { if (l[el.dataset.t] != null) el.textContent = l[el.dataset.t]; });
   document.querySelectorAll('[data-tp]').forEach(el => { el.placeholder = l.ph[el.dataset.tp] || ''; });
   document.querySelectorAll('[data-ta]').forEach(el => { el.setAttribute('aria-label', l[el.dataset.ta] || ''); });
+  $('tip-live-p').innerHTML = esc(l.liveTip).replace(/\*([^*]+)\*/g, '<b>$1</b>'); // *AutoFill*: the phone's own menu names, in bold
   document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
   buildGrid('n-grid', 'n-', REC); buildGrid('r-grid', 'r-', REC); buildGrid('i-grid', 'i-', ITEM);
   syncMode(); // the item fields were rebuilt: hide a batch's serial and left-out fields again
@@ -547,7 +549,8 @@ window.QL = {
   },
   skip: k => edBatch && edOmit.has(k), // left out of this batch: not offered from a label
   run: () => edRun, // which opening of the item sheet: a label photo belongs to one item
-  batch: () => edBatch
+  batch: () => edBatch,
+  ios: IOS
 };
 
 renderLists();

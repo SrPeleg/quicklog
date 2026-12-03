@@ -21,6 +21,8 @@ let orig = null, photo = null, url = '', keptRun = -1;
 let codes = [], sugg = [], extra = [], read = false;
 // The sheet: the values it will fill in, the rows the person changed, and the text waiting for its field.
 let vals = {}, touched = {}, pick = null;
+// Text selected in the photo by touch and hold (the iPhone's Live Text): the text, whether it's selected now, and when it stopped being.
+let held = '', heldIn = false, heldOff = 0;
 
 // In Claude the camera buttons show only when something can read the photo. Elsewhere the phone always can.
 if (!LOCAL) (async () => {
@@ -248,12 +250,40 @@ function syncFill() {
   const n = rowKeys().filter(isNew).length, l = Q.L();
   $('sc-fill').disabled = !n; $('sc-fill').textContent = n ? Q.fmt(l.fillN, { n }) : l.fill;
 }
-function place(k) { // the text waiting in pick goes into field k
-  if (pick == null || !k) return;
-  vals[k] = Q.CAPS.has(k) ? pick.toUpperCase() : pick; touched[k] = true; pick = null;
+function put(k, v) { // v goes into field k's row
+  if (v == null || !k) return;
+  vals[k] = Q.CAPS.has(k) ? v.toUpperCase() : v; touched[k] = true;
   render();
   const inp = $('sc-v-' + k), row = inp && inp.closest('.frow');
   if (row) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+}
+function place(k) { const v = pick; pick = null; put(k, v); } // the text waiting in pick goes into field k
+
+// Text selected in the photo. On an iPhone, a touch and hold on text in a picture selects it: the phone's own reading,
+// far better than ours. WebKit puts that text in a hidden layer over the image, so the page gets it as the selection's
+// text, with the image's parent as the selection's node. isCollapsed stays true for it there, so only type is checked.
+function heldValue() { // "S/N: 5CD…" gives 5CD…, and the field its label names
+  for (const [k, re] of LBL) {
+    const m = held.match(re);
+    if (m && m.index === 0 && !Q.skip(k)) return { v: m[1].replace(/[\s.:;,\-]+$/, '').trim(), k };
+  }
+  const s = sugg.find(x => x.v.toUpperCase() === held.toUpperCase());
+  return { v: held, k: s ? s.k : '' };
+}
+function renderHeld() {
+  const l = Q.L(), box = $('sc-sel');
+  $('sc-hold').hidden = !Q.ios || !!held || !url;
+  box.hidden = !held;
+  if (!held) { box.innerHTML = ''; return; }
+  const h = heldValue();
+  box.innerHTML = '<p>' + Q.fmt(Q.esc(l.selIn), { v: '<bdi>' + Q.esc(h.v) + '</bdi>' }) + '</p>'
+    + rowKeys().map(f => '<button type="button" class="chip' + (f === h.k ? ' sug' : '') + '" data-to="' + f + '">' + Q.esc(Q.label(f)) + '</button>').join('')
+    + '<button type="button" class="chip" data-x aria-label="' + Q.esc(l.selX) + '">✕</button>';
+}
+function dropHeld() { // the bar goes, and so does the selection in the photo
+  held = ''; renderHeld();
+  const s = getSelection();
+  if (s && s.rangeCount && inPhoto(s.anchorNode)) { heldIn = false; s.removeAllRanges(); }
 }
 function zoom(on) { // larger, to read the label by eye; it scrolls inside its frame
   $('sc-shot').classList.toggle('zoom', on); $('sc-zoom').setAttribute('aria-pressed', String(on));
@@ -264,9 +294,9 @@ function open(fresh) {
   const l = Q.L();
   $('sc-for').textContent = Q.fmt(l.scanFor, { f: Q.label(target) });
   $('sc-img').alt = Q.label(target);
-  vals = {}; touched = {}; pick = null; zoom(false);
+  vals = {}; touched = {}; pick = null; held = ''; heldIn = false; zoom(false);
   if (fresh) { codes = []; sugg = []; extra = []; read = false; }
-  prefill(); render();
+  prefill(); render(); renderHeld();
   if (!sc.open) sc.showModal();
   sc.scrollTop = 0;
   if (read) status(l.kept, false); else run('quick');
@@ -314,13 +344,36 @@ $('sc-fill').addEventListener('click', () => {
 });
 const flip = () => zoom(!$('sc-shot').classList.contains('zoom'));
 $('sc-zoom').addEventListener('click', flip);
-$('sc-img').addEventListener('click', flip); // a tap; a long press stays the phone's, to select text in the photo
+// A tap on the photo enlarges it; a long press stays the phone's, to select text. A tap while text is selected only clears
+// the selection, as it does on a phone (the bar stays); one just after the selection went doesn't zoom either.
+$('sc-img').addEventListener('click', () => {
+  if (heldIn) { getSelection().removeAllRanges(); return; }
+  if (Date.now() - heldOff > 700) flip();
+});
+const inPhoto = n => { // also through a shadow tree over the photo
+  for (const box = $('sc-scroll'); n; n = n.getRootNode().host) if (box.contains(n)) return true;
+  return false;
+};
+document.addEventListener('selectionchange', () => {
+  if (!sc.open) return;
+  const s = getSelection();
+  const t = s && s.rangeCount && s.type === 'Range' && inPhoto(s.anchorNode)
+    ? s.toString().replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+  if (!t) { if (heldIn) { heldIn = false; heldOff = Date.now(); } return; } // the bar stays: its buttons still work
+  heldIn = true;
+  if (t !== held) { held = t; renderHeld(); }
+});
+$('sc-sel').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.to) put(b.dataset.to, heldValue().v);
+  dropHeld();
+});
 $('sc-retake').addEventListener('click', () => shoot(sc));
 $('sc-deep').addEventListener('click', () => run('default'));
 sc.addEventListener('close', () => {
   seq++; // drop a reading still in progress: opened again, the photo is read again
   if (ctl) { ctl.abort(); ctl = null; }
-  ed.appendChild(cam); pick = null;
+  ed.appendChild(cam); pick = null; dropHeld();
 });
 ed.addEventListener('close', () => { // the photo was this item's
   if (url) URL.revokeObjectURL(url);

@@ -153,6 +153,11 @@ dialog::backdrop{background:rgba(16,20,24,.55)}
 .chip[aria-expanded=true] .to{color:inherit}
 .to-row{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;padding:10px;border-radius:12px;background:var(--panel)}
 .to-row p{flex-basis:100%;margin:0 2px 2px;font-size:14px;font-weight:700}
+/* text selected in the photo (the iPhone's Live Text, by touch and hold) goes to a field in one tap */
+.hold{margin:8px 2px 0}
+#sc-sel{margin-top:10px}
+#sc-sel p{overflow-wrap:anywhere}
+.chip.sug{border-color:var(--ink);background:color-mix(in srgb,var(--yel) 24%,var(--field))}
 #sc{scroll-padding:76px 0 calc(130px + env(safe-area-inset-bottom,0px))}
 /* the iPhone's own Scan Text: no photo, straight into the field */
 .tip{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;margin:0 0 16px;padding:10px 4px 10px 12px;border:1.5px dashed var(--line);border-radius:12px;background:var(--panel);font-size:14px;line-height:1.45}
@@ -254,7 +259,7 @@ input[aria-invalid=true]{border-color:var(--err)}
     </div>
     <div class="tip" id="tip-live" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8 10h8M8 14h5"/></svg>
-      <p data-t="liveTip"></p>
+      <p id="tip-live-p"></p>
       <button type="button" class="ib" id="tip-live-x" data-ta="tipHide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
     </div>
     <div class="btop" id="b-top" hidden>
@@ -291,6 +296,8 @@ input[aria-invalid=true]{border-color:var(--err)}
       <div class="shots" id="sc-scroll" dir="ltr"><img id="sc-img" class="shot" alt=""></div>
       <button type="button" class="ib zoomb" id="sc-zoom" aria-pressed="false" data-ta="zoomA"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M10.5 8v5M8 10.5h5"/></svg></button>
     </div>
+    <p class="small hold" id="sc-hold" data-t="holdTip" hidden></p>
+    <div class="to-row" id="sc-sel" role="group" hidden></div>
     <div class="status" id="sc-status"></div>
     <form id="sc-form" novalidate><ul class="frows" id="sc-rows"></ul></form>
     <div id="sc-otherWrap" hidden><p class="small" id="sc-otherH"></p><div class="chips" id="sc-other"></div></div>
