@@ -1,8 +1,8 @@
 // Serves QuickLog to phones on the same network as this computer, for use outside Claude.
 // Start it with:  npm run dev        (another port: npm run dev -- 8081)
 // Then open the address it prints on the phone, and keep this window open while you work.
-// Outside Claude, Claude does not read labels and records are not saved to your account:
-// they stay on the phone, and the iPhone's own Scan Text fills fields from the camera.
+// Outside Claude, the phone reads labels itself and records are not saved to your account:
+// they stay on the phone. Over plain http the page can't keep an offline copy (sw.js needs https).
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -10,14 +10,20 @@ const os = require('os');
 
 const PORT = Number(process.argv[2] || process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
-const HTML = 'text/html; charset=utf-8', JS = 'text/javascript; charset=utf-8';
+const HTML = 'text/html; charset=utf-8', JS = 'text/javascript; charset=utf-8', PNG = 'image/png';
 // Only the app's own files are served, nothing else from this folder.
 const FILES = {
   '/': ['index.html', HTML],
   '/index.html': ['index.html', HTML],
   '/i18n.js': ['i18n.js', JS],
   '/app.js': ['app.js', JS],
-  '/scan.js': ['scan.js', JS]
+  '/scan.js': ['scan.js', JS],
+  '/sw.js': ['sw.js', JS],
+  '/manifest.json': ['manifest.json', 'application/manifest+json; charset=utf-8'],
+  '/icons/icon.svg': ['icons/icon.svg', 'image/svg+xml; charset=utf-8'],
+  '/icons/icon-180.png': ['icons/icon-180.png', PNG],
+  '/icons/icon-192.png': ['icons/icon-192.png', PNG],
+  '/icons/icon-512.png': ['icons/icon-512.png', PNG]
 };
 
 const server = http.createServer((req, res) => {

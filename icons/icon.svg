@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- QuickLog icon: the yellow asset sticker. Kept inside the middle 80% so round and squircle masks don't cut it. -->
+  <rect width="512" height="512" fill="#ffd84a"/>
+  <rect x="96" y="136" width="320" height="240" rx="36" fill="#ffffff" stroke="#101418" stroke-width="20"/>
+  <path fill="#101418" d="M136 176h16v116h-16zM160 176h8v116h-8zM184 176h24v116h-24zM216 176h8v116h-8zM232 176h16v116h-16zM264 176h8v116h-8zM280 176h24v116h-24zM312 176h8v116h-8zM336 176h16v116h-16zM360 176h16v116h-16z"/>
+  <rect x="136" y="316" width="168" height="26" rx="13" fill="#101418"/>
+</svg>

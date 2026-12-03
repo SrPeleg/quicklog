@@ -315,13 +315,17 @@ function copyText(text) {
   return (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(() => true, () => legacy()) : Promise.resolve(legacy()));
 }
 const markSent = r => { r.sentAt = Date.now(); touch(r); persist(r.id); };
+// Opened from the iPhone Home Screen, a wa.me link would open inside the app's own browser view;
+// WhatsApp's own link goes straight to WhatsApp, with the message ready to send to the group.
+const HOME_APP = navigator.standalone === true;
+if (HOME_APP) $('sd-wa').removeAttribute('target');
 function openSend() {
   const r = cur(); if (!r) return;
   const l = L(), msg = buildMsg(r);
   $('sd-sub').textContent = (r.name || l.unnamed) + ' · ' + countTxt(r.items.length);
   $('sd-msg').textContent = msg;
   $('sd-note').textContent = l.waNote + (msg.length > 3500 ? ' ' + l.longMsg : '');
-  $('sd-wa').href = 'https://wa.me/?text=' + encodeURIComponent(msg);
+  $('sd-wa').href = (HOME_APP ? 'whatsapp://send?text=' : 'https://wa.me/?text=') + encodeURIComponent(msg);
   $('sd-xl').disabled = !r.items.length;
   if (!$('sd').open) $('sd').showModal();
 }
@@ -374,4 +378,11 @@ window.QL = {
 
 renderLists();
 applyLang();
+
+// ---------- Home Screen app: opens without signal (sw.js), and asks the phone to keep its records ----------
+// Not inside Claude: there the page runs in a frame that can't have its own offline copy.
+if ('serviceWorker' in navigator && window.self === window.top && !(window.claude && window.claude.use)) {
+  addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+}
+if (HOME_APP && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
