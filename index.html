@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>QuickLog</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;700;800&family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE  work tool for an inventory count, used one-handed while walking between classrooms
+   IDEA   the yellow asset sticker: each record is a label for one room, each item a line on it
+   PICTURE the open record card: yellow slab with the class name, the room under it, the items as rows
+   COLOUR white ground, ink #101418, asset-sticker yellow #ffd84a, slate for labels; night #101418
+   TYPE   Heebo 800 for Hebrew / Manrope 800 for English, same faces for text
+   LAYOUT one centred column up to 760px; fixed action bar at the bottom on phones; sheets for item, scan and send */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--mute:light-dark(#56616c,#9ba7b3);--line:light-dark(#d5dbe1,#2b343e);--panel:light-dark(#f3f5f7,#171d24);--field:light-dark(#ffffff,#0c1014);--yel:#ffd84a;--pri:light-dark(#101418,#ffd84a);--pri-ink:light-dark(#ffffff,#101418);--err:light-dark(#b42318,#ff8f80);--ok:light-dark(#17703f,#7ad9a3)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+html{scroll-padding-top:calc(12px + env(safe-area-inset-top,0px))}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,Heebo,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;overflow-x:clip;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+:root[lang=he] body{font-family:Heebo,Manrope,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
+.col{max-width:760px;margin:0 auto;padding-inline:max(16px,4vw,env(safe-area-inset-left,0px))}
+.top{display:flex;align-items:center;gap:12px;padding-top:calc(clamp(16px,3vw,32px) + env(safe-area-inset-top,0px));padding-bottom:8px}
+.top>div{flex:1}
+h1{margin:0;font-size:clamp(30px,5vw,42px);line-height:1.05;letter-spacing:-.02em;font-weight:800}
+.top p{margin:4px 0 0;color:var(--mute);font-size:15px}
+h2{margin:0;font-size:20px;letter-spacing:-.01em;line-height:1.2}
+.lang{display:flex;border:1.5px solid var(--line);border-radius:999px;padding:2px;flex:none}
+.lang button{all:unset;cursor:pointer;min-width:46px;height:40px;display:grid;place-items:center;border-radius:999px;font-weight:700;font-size:15px;color:var(--mute)}
+.lang button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.lang button:focus-visible,.ib:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.ib{all:unset;cursor:pointer;flex:none;width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:var(--ink)}
+.ib:hover{background:var(--panel)}
+.ib svg{width:22px;height:22px}
+[dir=rtl] .flip{transform:scaleX(-1)}
+section{padding-block:12px 24px}
+.sec-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 10px}
+.sec-h span{color:var(--mute);font-weight:600;font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 14px}
+.full{grid-column:1/-1}
+@media(max-width:480px){.grid{grid-template-columns:minmax(0,1fr)}.grid .half{grid-column:auto}}
+.fld>label{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:14px;font-weight:700}
+.ctl{display:flex;gap:6px;align-items:stretch}
+.ctl input{flex:1}
+input,textarea{width:100%;min-height:48px;padding:10px 12px;font:inherit;font-size:16px;color:var(--ink);background:var(--field);border:1.5px solid var(--line);border-radius:10px}
+input:focus,textarea:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 3px color-mix(in srgb,var(--yel) 75%,transparent)}
+input::placeholder,textarea::placeholder{color:color-mix(in srgb,var(--mute) 80%,transparent)}
+textarea{resize:vertical;min-height:72px;display:block}
+input.caps{text-transform:uppercase;letter-spacing:.04em;font-weight:700}
+input.caps::placeholder{text-transform:none;letter-spacing:0;font-weight:400}
+.scan{flex:none;width:48px;min-height:48px;display:grid;place-items:center;border:1.5px solid var(--ink);border-radius:10px;background:var(--yel);color:#101418;cursor:pointer;padding:0}
+.scan svg{width:22px;height:22px}
+.scan:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.no-scan .scan{display:none}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{all:unset;cursor:pointer;min-height:36px;padding:0 12px;display:inline-flex;align-items:center;border:1.5px solid var(--line);border-radius:999px;font-size:14px;font-weight:600;background:var(--field);white-space:nowrap}
+.chip:hover{border-color:var(--mute)}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:0 18px;border:2px solid var(--ink);border-radius:12px;font:inherit;font-size:16px;font-weight:800;text-decoration:none;white-space:nowrap;cursor:pointer;background:transparent;color:var(--ink)}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible{outline:3px solid color-mix(in srgb,var(--yel) 80%,var(--ink));outline-offset:2px}
+.btn svg{width:20px;height:20px;flex:none}
+.btn.pri{background:var(--pri);color:var(--pri-ink);border-color:var(--pri)}
+.btn.done{background:var(--ok);border-color:var(--ok);color:light-dark(#ffffff,#0b1a11)}
+.btn.quiet{border-color:var(--line);color:var(--mute)}
+.btn.quiet:hover{border-color:var(--mute);color:var(--ink)}
+.btn.danger{border-color:transparent;color:var(--err)}
+.btn[disabled]{opacity:.45;cursor:default}
+.small{margin:10px 2px 0;font-size:14px;color:var(--mute)}
+.card{border:2px solid var(--ink);border-radius:14px;overflow:hidden;background:var(--field)}
+.slab{background:var(--yel);color:#101418;padding:12px 16px;border-bottom:2px solid var(--ink)}
+.slab small{display:block;font-size:13px;font-weight:700;opacity:.72}
+.namein{all:unset;box-sizing:border-box;width:100%;display:block;font-size:clamp(26px,4.4vw,34px);line-height:1.15;font-weight:800;letter-spacing:-.02em;color:#101418;border-bottom:2px dashed transparent;padding:2px 0}
+.namein:focus{border-bottom-color:#101418}
+.namein::placeholder{color:#101418;opacity:.45}
+.cardbody{padding:14px 16px 16px}
+.newrec .grid{margin-bottom:16px}
+.reclist,.items{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.rec{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border:1.5px solid var(--line);border-radius:12px;background:var(--field);overflow:hidden}
+.rec>button{all:unset;box-sizing:border-box;cursor:pointer;padding:12px 14px;display:grid;gap:2px;min-height:64px}
+.rec>button:hover{background:var(--panel)}
+.rec>button:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.rec b{font-size:18px;font-weight:800}
+.rec .meta{font-size:14px;color:var(--mute)}
+.rec .n{padding-inline:14px;font-weight:800;font-size:15px;white-space:nowrap}
+.badge{display:inline-block;margin-inline-start:8px;padding:1px 8px;border-radius:6px;font-size:13px;font-weight:700;vertical-align:2px;background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.it{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;border-bottom:1px dashed var(--line);padding:4px 0}
+.it:last-child{border-bottom:0}
+.it .no{width:30px;height:30px;border-radius:8px;background:var(--yel);color:#101418;display:grid;place-items:center;font-weight:800;font-size:14px}
+.it>button{all:unset;box-sizing:border-box;cursor:pointer;padding:8px 2px;display:grid;gap:1px;min-height:52px}
+.it>button:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:6px}
+.it b{font-weight:700}
+.it .sn{font-size:14px;color:var(--mute);letter-spacing:.03em}
+.it .warn{color:var(--err)}
+.empty{padding:16px 4px;color:var(--mute);font-size:15px}
+.adds{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.adds .btn{flex:1 1 180px}
+.bar{position:fixed;inset:auto 0 0 0;z-index:5;padding:10px max(12px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-top:1px solid var(--line)}
+.bar .in{max-width:760px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
+dialog{width:min(760px,100%);max-width:100%;max-height:calc(100% - env(safe-area-inset-top,0px));margin:auto auto 0;padding:0;border:0;border-radius:18px 18px 0 0;background:var(--bg);color:var(--ink);box-shadow:0 -8px 40px rgba(0,0,0,.25)}
+@media(min-width:800px){dialog{margin:auto;border-radius:18px;max-height:92svh}}
+dialog::backdrop{background:rgba(16,20,24,.55)}
+.dh{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--bg);border-bottom:1px solid var(--line)}
+.dh>div{flex:1}
+.dh p{margin:2px 0 0;font-size:14px;color:var(--mute)}
+.db{padding:16px}
+.df{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg);border-top:1px solid var(--line)}
+.df .btn{flex:1 1 140px}
+.df .btn.danger{flex:0 0 auto}
+.shot{display:block;width:100%;max-height:34svh;object-fit:contain;background:var(--panel);border-radius:12px}
+.status{display:flex;align-items:center;gap:10px;margin:14px 0 6px;font-weight:700}
+.spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--ink);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(1turn)}}
+.sug{list-style:none;margin:8px 0 0;padding:0;border-top:1px solid var(--line)}
+.sug li{border-bottom:1px solid var(--line)}
+.sug label{display:grid;grid-template-columns:auto 7.5em minmax(0,1fr);align-items:center;gap:10px;padding:10px 2px;cursor:pointer;min-height:48px}
+.sug input{width:22px;height:22px;min-height:0;margin:0;accent-color:var(--ink)}
+.sug span{font-size:14px;color:var(--mute);font-weight:600}
+.sug bdi{font-weight:800;overflow-wrap:anywhere;letter-spacing:.02em}
+.sug .was{display:block;font-size:13px;color:var(--mute);font-weight:500;letter-spacing:0}
+pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 Heebo,Manrope,system-ui,sans-serif;max-height:50svh;overflow:auto;user-select:all}
+.toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));z-index:50;display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);padding:10px 10px 10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.18);opacity:0;pointer-events:none;transform:translate(-50%,16px);transition:opacity .18s,transform .18s}
+.toast.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.toast button{all:unset;cursor:pointer;padding:6px 8px;border-radius:8px;font-weight:800;text-decoration:underline;color:light-dark(#ffd84a,#101418)}
+.keep{flex:1 1 100%;display:flex;align-items:center;gap:10px;min-height:40px;font-size:14px;font-weight:600;cursor:pointer}
+.keep input{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--ink)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}.spin{animation-duration:2.4s}}
+</style>
+</head>
+<body>
+<div class="col">
+  <header class="top">
+    <button type="button" class="ib" id="back" hidden><svg class="flip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="sr" data-t="back">Back</span></button>
+    <div><h1>QuickLog</h1><p data-t="tag">ספירת מלאי לפי כיתה או חדר, נשלח לקבוצת הוואטסאפ.</p></div>
+    <div class="lang" role="group" aria-label="Language / שפה">
+      <button type="button" data-lang="he" lang="he" aria-pressed="true">עב</button>
+      <button type="button" data-lang="en" lang="en" aria-pressed="false">EN</button>
+    </div>
+  </header>
+
+  <section id="v-home">
+    <form id="newrec" class="card newrec" novalidate autocomplete="off">
+      <div class="slab"><small data-t="newRec">רשומה חדשה</small>
+        <label for="n-name" class="sr" data-t="f_name">שם הרשומה</label>
+        <input id="n-name" class="namein" data-k="name" data-tp="name" dir="auto" enterkeyhint="next"></div>
+      <div class="cardbody"><div class="grid" id="n-grid"></div>
+        <button type="submit" class="btn pri" style="width:100%" data-t="start">פתיחת רשומה</button></div>
+    </form>
+    <div class="sec-h"><h2 data-t="records">רשומות</h2><span id="recn"></span></div>
+    <ol class="reclist" id="reclist"></ol>
+    <p class="small" id="storeNote"></p>
+  </section>
+
+  <section id="v-rec" hidden>
+    <div class="card">
+      <div class="slab"><small data-t="record">רשומה</small>
+        <label for="r-name" class="sr" data-t="f_name">שם הרשומה</label>
+        <input id="r-name" class="namein" data-tp="name" dir="auto"></div>
+      <div class="cardbody"><div class="grid" id="r-grid"></div></div>
+    </div>
+    <div class="sec-h"><h2 data-t="items">פריטים</h2><span id="itemn"></span></div>
+    <div class="card"><div class="cardbody" style="padding-block:6px"><ol class="items" id="items"></ol></div></div>
+    <div class="adds">
+      <button type="button" class="btn pri" id="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-t="addItem">פריט חדש</span></button>
+      <button type="button" class="btn" id="addSim"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg><span data-t="addSim">עוד אחד כזה</span></button>
+    </div>
+    <p class="small" data-t="simNote">״עוד אחד כזה״ מעתיק סוג, יצרן, דגם, מק״ט, אחריות ובעלים מהפריט האחרון. סריאל, מדבקות והערות מתמלאים מחדש.</p>
+    <div class="adds"><button type="button" class="btn danger" id="delRec" data-t="delRec">מחיקת הרשומה</button></div>
+  </section>
+</div>
+
+<div class="bar" id="bar" hidden><div class="in">
+  <button type="button" class="btn pri" id="send"><svg class="flip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4.5-7-7-4.5z"/></svg><span data-t="sendBtn">סיום ושליחה</span></button>
+  <button type="button" class="btn" id="add2" aria-label="+"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-t="addShort">פריט</span></button>
+</div></div>
+
+<dialog id="ed" aria-labelledby="ed-h">
+  <div class="dh"><div><h2 id="ed-h"></h2><p id="ed-ctx"></p></div>
+    <button type="button" class="ib" data-close><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr" data-t="close">סגירה</span></button></div>
+  <form id="itemf" class="db" novalidate autocomplete="off"><div class="grid" id="i-grid"></div>
+    <p class="small" data-t="liveText">אפשר גם לגעת בשדה ולבחור ״סריקת טקסט״ של הטלפון.</p></form>
+  <div class="df">
+    <label class="keep"><input type="checkbox" id="ed-keep"><span data-t="keep">הפריט הבא עם אותם פרטים</span></label>
+    <button type="button" class="btn pri" id="ed-next" data-t="saveNext">שמירה והוספת עוד</button>
+    <button type="button" class="btn" id="ed-save" data-t="save">שמירה</button>
+    <button type="button" class="btn danger" id="ed-del" data-t="del">מחיקה</button>
+  </div>
+</dialog>
+
+<dialog id="sc" aria-labelledby="sc-h">
+  <div class="dh"><div><h2 id="sc-h" data-t="scanTitle">קריאת מדבקה</h2><p id="sc-for"></p></div>
+    <button type="button" class="ib" data-close><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr" data-t="close">סגירה</span></button></div>
+  <div class="db">
+    <img id="sc-img" class="shot" alt="">
+    <div class="status" id="sc-status"></div>
+    <ul class="sug" id="sc-sug"></ul>
+    <div id="sc-otherWrap" hidden><p class="small" id="sc-otherH"></p><div class="chips" id="sc-other"></div></div>
+  </div>
+  <div class="df">
+    <button type="button" class="btn pri" id="sc-fill" data-t="fill">מילוי</button>
+    <button type="button" class="btn" id="sc-retake" data-t="retake">צילום מחדש</button>
+    <button type="button" class="btn quiet" id="sc-deep" data-t="deep">קריאה זהירה יותר</button>
+  </div>
+</dialog>
+
+<dialog id="sd" aria-labelledby="sd-h">
+  <div class="dh"><div><h2 id="sd-h" data-t="sendTitle">הודעה לוואטסאפ</h2><p id="sd-sub"></p></div>
+    <button type="button" class="ib" data-close><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr" data-t="close">סגירה</span></button></div>
+  <div class="db"><pre id="sd-msg" dir="auto"></pre><p class="small" id="sd-note"></p></div>
+  <div class="df">
+    <button type="button" class="btn pri" id="sd-copy"><span data-t="copy">העתקה</span></button>
+    <a class="btn" id="sd-wa" href="https://wa.me/" target="_blank" rel="noopener" data-t="wa">פתיחה בוואטסאפ</a>
+    <button type="button" class="btn quiet" id="sd-xl" data-t="copyXl">העתקה כשורות לאקסל</button>
+  </div>
+</dialog>
+
+<input type="file" id="cam" accept="image/*" capture="environment" hidden>
+<datalist id="dl-maker"></datalist><datalist id="dl-model"></datalist><datalist id="dl-owner"></datalist><datalist id="dl-dept"></datalist>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+<script src="scan.js"></script>
+</body>
+</html>

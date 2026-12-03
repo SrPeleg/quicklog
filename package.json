@@ -1,0 +1,9 @@
+{
+  "name": "quicklog",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Inventory count by class or room, sent as one WhatsApp message.",
+  "scripts": {
+    "dev": "node serve.js"
+  }
+}
