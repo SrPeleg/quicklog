@@ -1,23 +1,27 @@
-// QuickLog scanner: photo from the phone camera -> Claude reads the label (sample capability),
-// plus native barcode reading where the browser has it. Suggestions are confirmed before filling.
+// QuickLog scanner: a photo from the phone camera, then suggestions the person confirms before anything is filled.
+// In Claude, Claude reads the label (sample capability), plus native barcode reading where the browser has it.
+// Anywhere else (GitHub Pages, the local server) the phone reads it itself: barcodes with BarcodeDetector or a
+// WebAssembly polyfill, and text with Tesseract.js. Both load on first use, pinned and checked by integrity hash.
 {
 const Q = window.QL, $ = id => document.getElementById(id);
 const cam = $('cam'), sc = $('sc'), ed = $('ed');
+const LOCAL = !(window.claude && window.claude.use);
 const BD = 'BarcodeDetector' in window;
+const LIB = {
+  ocr: ['https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js', 'sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM'],
+  bar: ['https://cdn.jsdelivr.net/npm/barcode-detector@3.2.4/dist/iife/polyfill.js', 'sha384-r9PxvVuN5iIz5zM9Wm4glRliPYRrhDrrLx43NbCypdQkeybvey7/AlFyVvPYXZ+X']
+};
 const MAP = { serial: 'serial', partNumber: 'pn', model: 'model', manufacturer: 'maker', warranty: 'warranty', type: 'type' };
 const TYPE_KEYS = ['desktop', 'laptop', 'monitor', 'projector', 'board', 'printer', 'tablet', 'network', 'other'];
-let sample = null, canImg = false, denied = false, target = null, photo = null, url = '', ctl = null, codes = [], sugg = [];
+let sample = null, canImg = false, denied = false, target = null, photo = null, url = '', ctl = null, codes = [], sugg = [], seq = 0;
 
-const avail = () => document.body.classList.toggle('no-scan', !BD && !(canImg && !denied) && !window.claude);
-avail();
-(async () => {
+// In Claude the camera buttons show only when something can read the photo. Elsewhere the phone always can.
+if (!LOCAL) (async () => {
   try {
-    if (window.claude && window.claude.use) {
-      sample = await window.claude.use('sample');
-      const lim = sample ? await sample.limits().catch(() => null) : null;
-      canImg = !!(lim && lim.images);
-      if (canImg && lim.images.mediaTypes && lim.images.mediaTypes.length) cam.accept = lim.images.mediaTypes.join(',');
-    }
+    sample = await window.claude.use('sample');
+    const lim = sample ? await sample.limits().catch(() => null) : null;
+    canImg = !!(lim && lim.images);
+    if (canImg && lim.images.mediaTypes && lim.images.mediaTypes.length) cam.accept = lim.images.mediaTypes.join(',');
   } catch (e) { sample = null; canImg = false; }
   document.body.classList.toggle('no-scan', !BD && !canImg);
 })();
@@ -42,14 +46,84 @@ async function shrink(f) {
     return (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9))) || f;
   } catch (e) { return f; }
 }
+
+// ---------- readers on the phone (outside Claude) ----------
+const loading = {};
+function lib(name) { // one pinned script, loaded once
+  return loading[name] || (loading[name] = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = LIB[name][0]; s.integrity = LIB[name][1]; s.crossOrigin = 'anonymous';
+    s.onload = res; s.onerror = () => { delete loading[name]; s.remove(); rej(new Error('load ' + name)); };
+    document.head.appendChild(s);
+  }));
+}
 async function readBarcodes(blob) {
-  if (!BD) return [];
   try {
+    if (!('BarcodeDetector' in window)) { if (!LOCAL) return []; await lib('bar'); }
     const found = await new window.BarcodeDetector().detect(await createImageBitmap(blob));
     return [...new Set(found.map(x => String(x.rawValue || '').trim()).filter(Boolean))].slice(0, 8);
   } catch (e) { return []; }
 }
+let reader = null, onProg = null;
+function textReader() {
+  return reader || (reader = lib('ocr')
+    .then(() => window.Tesseract.createWorker('eng', 1, { logger: m => { if (onProg) onProg(m); } }))
+    .then(async w => { await w.setParameters({ tessedit_pageseg_mode: '11' }); return w; }) // sparse text: labels aren't paragraphs
+    .catch(e => { reader = null; throw e; }));
+}
 
+// What the label calls each field. OCR often reads the slash in S/N as I, l, 1 or |.
+const LBL = [
+  ['serial', /(?:\bSERVICE\s*TAG\b(?:\s*\(\s*S\s*\/\s*N\s*\))?|\bSERIAL(?:\s*(?:NO|NUMBER|NUM)\b)?|\bSER\.?\s*NO\b|\b[S5]\s*[\/|Il1]\s*N\b|\bSN\b)\s*[.:#\-]*\s*([A-Z0-9][A-Z0-9\-]{3,30})/i],
+  ['pn', /(?:\bD?P\s*[\/|Il1]\s*N\b|\bPN\b|\bPART\s*(?:NO|NUMBER)\b|\bPRODUCT\s*(?:NO|NUMBER|CODE)\b|\bPROD\.?\s*NO\b|\bMTM\b|\bSKU\b|\bMODEL\s*CODE\b)\s*[.:#\-]*\s*([A-Z0-9][A-Z0-9#\-\/.]{2,30})/i],
+  ['model', /(?:\bMODEL\b(?!\s*CODE)(?:\s*(?:NO|NAME|NUMBER)\b)?|\bM\s*\/\s*N\b|\bMOD\.)\s*[.:#\-]*\s*([A-Z0-9][^\n]{1,40})/i]
+];
+const UNIT = /^\d+([.,]\d+)?(V|A|W|HZ|MA|MAH|KG|G|MM|CM|IN|%)$/;
+const rank = s => (/[A-Z]/.test(s) ? 2 : 0) + (s.length >= 7 && s.length <= 14 ? 1 : 0);
+const words = txt => [...new Set(txt.toUpperCase().split(/[\s,;:()[\]{}"'<>]+/).map(s => s.replace(/^[^A-Z0-9]+|[^A-Z0-9#]+$/g, '')))]
+  .filter(s => s.length >= 5 && s.length <= 30 && /\d/.test(s) && /^[A-Z0-9][A-Z0-9#\-\/.]*$/.test(s) && !UNIT.test(s) && !/HZ|\d{2,3}V$/.test(s))
+  .sort((a, b) => rank(b) - rank(a));
+const norm = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
+function fromText(text, t) {
+  const out = [], txt = String(text || '').replace(/\r/g, '');
+  const add = (k, v) => { if (v && !out.some(s => s.k === k)) out.push({ k, v, on: k === t || !Q.get(k) }); };
+  LBL.forEach(([k, re]) => {
+    const m = txt.match(re); if (!m) return;
+    let v = m[1].replace(/\s{2,}/g, ' ').replace(/[\s.:;,\-]+$/, '').trim();
+    if (k !== 'model') { // a barcode is exact, while OCR mixes up 0/O, 1/I and 5/S
+      v = v.toUpperCase(); const c = codes.find(x => norm(x) === norm(v)); if (c) v = c.toUpperCase();
+    }
+    if (v.length >= 3) add(k, v.slice(0, 120));
+  });
+  const mk = /hewlett/i.test(txt) ? 'HP' : Q.MAKERS.find(n => new RegExp('(^|[^A-Za-z0-9])' + n + '($|[^A-Za-z0-9])', n.length <= 2 ? '' : 'i').test(txt));
+  if (mk) add('maker', mk);
+  const w = words(txt);
+  if (Q.CAPS.has(t)) add(t, (codes[0] || w[0] || '').toUpperCase()); // nothing labelled for this field: best guess
+  out.sort((a, b) => (b.k === t) - (a.k === t));
+  const have = new Set(out.map(s => s.v).concat(codes));
+  const lines = txt.split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(s => s.length >= 3 && s.length <= 40 && /[A-Za-z0-9]/.test(s));
+  out.extra = [...new Set(w.concat(lines))].filter(v => !have.has(v)).slice(0, 12).map(v => ({ v }));
+  return out;
+}
+async function runLocal() {
+  const l = Q.L(), my = ++seq, t = target;
+  sugg = []; codes = []; renderSug();
+  status(l.localReading, true);
+  onProg = m => {
+    if (my !== seq) return;
+    status(Q.fmt(/recogn/i.test(m.status || '') ? l.localReadingP : l.localPrep, { p: Math.round((m.progress || 0) * 100) }), true);
+  };
+  const bc = readBarcodes(photo);
+  let text = null;
+  try { text = (await (await textReader()).recognize(photo)).data.text || ''; } catch (e) { text = null; }
+  const b = await bc;
+  if (my !== seq) return;
+  codes = b; sugg = fromText(text, t);
+  status(sugg.length || codes.length || sugg.extra.length ? l.found : text === null ? l.localFail : l.none, false);
+  renderSug();
+}
+
+// ---------- dialog ----------
 function status(text, busy) {
   $('sc-status').innerHTML = (busy ? '<span class="spin" aria-hidden="true"></span>' : '') + '<span>' + Q.esc(text) + '</span>';
 }
@@ -86,6 +160,7 @@ async function run(tier) {
   const l = Q.L();
   if (ctl) ctl.abort();
   $('sc-deep').hidden = true;
+  if (LOCAL) return runLocal();
   const bc = readBarcodes(photo);
   if (!sample || !canImg || denied) {
     codes = await bc; sugg = [];
@@ -121,6 +196,7 @@ function shoot(fromDialog) {
 $('i-grid').addEventListener('click', e => {
   const b = e.target.closest('[data-scan]'); if (!b) return;
   target = b.dataset.scan; shoot(ed);
+  if (LOCAL) { textReader().catch(() => {}); if (!BD) lib('bar').catch(() => {}); } // get the readers ready while the photo is taken
 });
 cam.addEventListener('change', async () => {
   const f = cam.files && cam.files[0]; if (!f || !target) return;
@@ -147,6 +223,7 @@ $('sc-fill').addEventListener('click', () => {
 $('sc-retake').addEventListener('click', () => shoot(sc));
 $('sc-deep').addEventListener('click', () => run('default'));
 sc.addEventListener('close', () => {
+  seq++; // drop a reading still in progress
   if (ctl) { ctl.abort(); ctl = null; }
   ed.appendChild(cam);
   if (url) { URL.revokeObjectURL(url); url = ''; $('sc-img').removeAttribute('src'); }

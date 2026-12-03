@@ -18,6 +18,7 @@
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0}
 html{scroll-padding-top:calc(12px + env(safe-area-inset-top,0px))}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 Manrope,Heebo,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;overflow-x:clip;padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
@@ -123,9 +124,11 @@ dialog::backdrop{background:rgba(16,20,24,.55)}
 .sug bdi{font-weight:800;overflow-wrap:anywhere;letter-spacing:.02em}
 .sug .was{display:block;font-size:13px;color:var(--mute);font-weight:500;letter-spacing:0}
 pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 Heebo,Manrope,system-ui,sans-serif;max-height:50svh;overflow:auto;user-select:all}
-.toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));z-index:50;display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);padding:10px 10px 10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.18);opacity:0;pointer-events:none;transform:translate(-50%,16px);transition:opacity .18s,transform .18s}
-.toast.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.toast{position:fixed;inset:auto;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));margin:0;border:0;overflow:visible;z-index:50;display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);padding:10px 10px 10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.18);opacity:0;pointer-events:none;transform:translate(-50%,16px);transition:opacity .18s,transform .18s}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.toast.up{bottom:auto;top:calc(12px + env(safe-area-inset-top,0px))}
 .toast button{all:unset;cursor:pointer;padding:6px 8px;border-radius:8px;font-weight:800;text-decoration:underline;color:light-dark(#ffd84a,#101418)}
+.toast.on button{pointer-events:auto}
 .keep{flex:1 1 100%;display:flex;align-items:center;gap:10px;min-height:40px;font-size:14px;font-weight:600;cursor:pointer}
 .keep input{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--ink)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
@@ -175,7 +178,7 @@ pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space
 </div>
 
 <div class="bar" id="bar" hidden><div class="in">
-  <button type="button" class="btn pri" id="send"><svg class="flip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4.5-7-7-4.5z"/></svg><span data-t="sendBtn">סיום ושליחה</span></button>
+  <button type="button" class="btn pri" id="send"><svg class="flip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4.5-7-7-4.5z"/></svg><span data-t="sendBtn">הודעה לוואטסאפ</span></button>
   <button type="button" class="btn" id="add2" aria-label="+"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-t="addShort">פריט</span></button>
 </div></div>
 
@@ -187,7 +190,7 @@ pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space
   <div class="df">
     <label class="keep"><input type="checkbox" id="ed-keep"><span data-t="keep">הפריט הבא עם אותם פרטים</span></label>
     <button type="button" class="btn pri" id="ed-next" data-t="saveNext">שמירה והוספת עוד</button>
-    <button type="button" class="btn" id="ed-save" data-t="save">שמירה</button>
+    <button type="button" class="btn" id="ed-save">שמירה וסיום</button>
     <button type="button" class="btn danger" id="ed-del" data-t="del">מחיקה</button>
   </div>
 </dialog>
@@ -213,7 +216,7 @@ pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space
     <button type="button" class="ib" data-close><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr" data-t="close">סגירה</span></button></div>
   <div class="db"><pre id="sd-msg" dir="auto"></pre><p class="small" id="sd-note"></p></div>
   <div class="df">
-    <button type="button" class="btn pri" id="sd-copy"><span data-t="copy">העתקה</span></button>
+    <button type="button" class="btn pri" id="sd-copy"><span data-t="copy">העתקת ההודעה</span></button>
     <a class="btn" id="sd-wa" href="https://wa.me/" target="_blank" rel="noopener" data-t="wa">פתיחה בוואטסאפ</a>
     <button type="button" class="btn quiet" id="sd-xl" data-t="copyXl">העתקה כשורות לאקסל</button>
   </div>
@@ -221,7 +224,7 @@ pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space
 
 <input type="file" id="cam" accept="image/*" capture="environment" hidden>
 <datalist id="dl-maker"></datalist><datalist id="dl-model"></datalist><datalist id="dl-owner"></datalist><datalist id="dl-dept"></datalist>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite" popover="manual"></div>
 <script src="i18n.js"></script>
 <script src="app.js"></script>
 <script src="scan.js"></script>

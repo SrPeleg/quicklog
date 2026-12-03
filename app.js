@@ -224,7 +224,7 @@ $('delRec').addEventListener('click', () => {
 
 // ---------- item editor ----------
 const ed = $('ed');
-let edRec = null, edItem = null;
+let edRec = null, edItem = null, edStart = '';
 function openEditor(rid, iid, preset) {
   const r = S.recs[rid]; if (!r) return;
   const l = L(), i = r.items.findIndex(x => x.id === iid), it = i >= 0 ? r.items[i] : null;
@@ -233,7 +233,9 @@ function openEditor(rid, iid, preset) {
   $('ed-ctx').textContent = [r.name, locLine(r)].filter(Boolean).join(' · ');
   ITEM.forEach(k => { $('i-' + k).value = (it ? it[k] : preset && preset[k]) || ''; });
   $('ed-del').hidden = !it;
+  $('ed-save').textContent = it ? l.save : l.saveDone; // a new item saves, then opens the WhatsApp message
   itemInput();
+  edStart = JSON.stringify(readItem());
   if (!ed.open) ed.showModal();
   ed.querySelector('.db').scrollTop = 0; ed.scrollTop = 0;
 }
@@ -255,17 +257,27 @@ $('i-grid').addEventListener('click', e => {
   el.value = el.value.trim() === c.dataset.v ? '' : c.dataset.v;
   itemInput();
 });
-function saveItem(next) {
-  const r = S.recs[edRec]; if (!r) { ed.close(); return; }
+// quiet: the editor was closed with X or Esc. Keep what was typed, and offer Undo instead of losing it.
+function saveItem(next, quiet) {
+  const r = S.recs[edRec]; if (!r) { ed.close(); return false; }
   const v = readItem();
-  if (!ITEM.some(k => v[k])) { toast(L().needSome); return; }
+  if (!ITEM.some(k => v[k])) { if (quiet) ed.close(); else toast(L().needSome); return false; }
   let it = r.items.find(x => x.id === edItem);
+  const prev = it ? Object.assign({}, it) : null;
   if (it) Object.assign(it, v); else { it = Object.assign({ id: 'i' + uid() }, v); r.items.push(it); }
   remember(v); touch(r); persist(r.id); renderAll();
-  toast(fmt(L().saved, { n: r.items.length }));
+  const id = it.id;
+  toast(fmt(L().saved, { n: r.items.length }), quiet ? () => {
+    const i = r.items.findIndex(x => x.id === id); if (i < 0) return;
+    if (prev) Object.assign(r.items[i], prev); else r.items.splice(i, 1);
+    touch(r); persist(r.id); renderAll();
+  } : null);
   if (next) openEditor(r.id, null, $('ed-keep').checked ? lastSimilar(r) : null); else ed.close();
+  return true;
 }
-$('ed-save').addEventListener('click', () => saveItem(false));
+const closeEditor = () => { if (JSON.stringify(readItem()) === edStart) ed.close(); else saveItem(false, true); };
+ed.addEventListener('cancel', e => { e.preventDefault(); closeEditor(); });
+$('ed-save').addEventListener('click', () => { const isNew = !edItem; if (saveItem(false) && isNew) openSend(); });
 $('ed-next').addEventListener('click', () => saveItem(true));
 $('ed-del').addEventListener('click', () => {
   const r = S.recs[edRec]; if (!r) return;
@@ -273,7 +285,7 @@ $('ed-del').addEventListener('click', () => {
   const [gone] = r.items.splice(i, 1); touch(r); persist(r.id); ed.close(); renderAll();
   toast(L().itemDeleted, () => { r.items.splice(i, 0, gone); touch(r); persist(r.id); renderAll(); });
 });
-document.querySelectorAll('dialog [data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
+document.querySelectorAll('dialog [data-close]').forEach(b => b.addEventListener('click', () => { const d = b.closest('dialog'); if (d === ed) closeEditor(); else d.close(); }));
 ['sc', 'sd'].forEach(id => $(id).addEventListener('click', e => { if (e.target === $(id)) $(id).close(); }));
 
 // ---------- message ----------
@@ -303,7 +315,7 @@ function copyText(text) {
   return (navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(() => true, () => legacy()) : Promise.resolve(legacy()));
 }
 const markSent = r => { r.sentAt = Date.now(); touch(r); persist(r.id); };
-$('send').addEventListener('click', () => {
+function openSend() {
   const r = cur(); if (!r) return;
   const l = L(), msg = buildMsg(r);
   $('sd-sub').textContent = (r.name || l.unnamed) + ' · ' + countTxt(r.items.length);
@@ -311,8 +323,9 @@ $('send').addEventListener('click', () => {
   $('sd-note').textContent = l.waNote + (msg.length > 3500 ? ' ' + l.longMsg : '');
   $('sd-wa').href = 'https://wa.me/?text=' + encodeURIComponent(msg);
   $('sd-xl').disabled = !r.items.length;
-  $('sd').showModal();
-});
+  if (!$('sd').open) $('sd').showModal();
+}
+$('send').addEventListener('click', openSend);
 let ct = 0;
 $('sd-copy').addEventListener('click', async () => {
   const r = cur(); if (!r) return;
@@ -333,6 +346,8 @@ function toast(text, undo) {
   const t = $('toast');
   t.innerHTML = '<span>' + esc(text) + '</span>' + (undo ? '<button type="button">' + esc(L().undo) + '</button>' : '');
   if (undo) t.querySelector('button').addEventListener('click', () => { undo(); t.classList.remove('on'); });
+  t.classList.toggle('up', !!document.querySelector('dialog[open]')); // over an open sheet: at the top, clear of its buttons
+  if (t.showPopover) { try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (e) {} } // top layer, so a sheet can't hide it
   t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), undo ? 6000 : 2800);
 }
 
@@ -351,7 +366,7 @@ document.querySelectorAll('.lang button').forEach(b => b.addEventListener('click
 
 // ---------- for scan.js ----------
 window.QL = {
-  L, esc, fmt, toast, SCAN, ITEM,
+  L, esc, fmt, toast, SCAN, ITEM, CAPS, MAKERS,
   label: k => L().f[k],
   get: k => { const el = $('i-' + k); return el ? el.value.trim() : ''; },
   set: (k, v) => { const el = $('i-' + k); if (el) { el.value = v; itemInput(); } }
