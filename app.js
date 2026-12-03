@@ -19,12 +19,20 @@ const SCAN = new Set(['model', 'serial', 'pn', 'warranty', 'stUser', 'stBranch',
 const CAPS = new Set(['serial', 'pn']);
 const STICK = new Set(['stUser', 'stBranch', 'stClass']);
 const SIMILAR = ['type', 'maker', 'model', 'pn', 'warranty', 'owner'];
+const OMITTABLE = ['pn', 'warranty', 'owner', 'stUser', 'stBranch', 'stClass']; // a batch can leave these out
 const TYPES = ['desktop', 'laptop', 'monitor', 'projector', 'board', 'printer', 'tablet', 'network', 'other'];
 const MAKERS = ['Dell', 'HP', 'Lenovo', 'Acer', 'Asus', 'Apple', 'Microsoft', 'Samsung', 'LG', 'Epson', 'BenQ', 'Optoma', 'ViewSonic', 'Promethean', 'Canon', 'Brother', 'Cisco', 'Ubiquiti'];
 const LISTS = { maker: 'dl-maker', model: 'dl-model', owner: 'dl-owner', dept: 'dl-dept' };
 const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+const NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg>';
+const COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>';
 const KEY = 'quicklog.v2';
+
+// A batch is an item with units: several identical items, the shared details once and a serial (and an optional note) for each.
+const isBatch = it => !!it && Array.isArray(it.units);
+const unitsOf = it => (isBatch(it) ? it.units : []);
+const total = r => r.items.reduce((n, it) => n + Math.max(1, unitsOf(it).length), 0); // what the record counts: every unit
 
 // ---------- state: localStorage always, the viewer's private db when available ----------
 const S = { lang: '', recs: {}, gone: {}, recent: {} };
@@ -135,7 +143,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if (e.key !== 'Enter' || t.tagName !== 'INPUT' || !t.dataset.k) return;
   e.preventDefault();
-  const box = t.closest('form') || t.closest('.card') || document, all = [...box.querySelectorAll('[data-k]')], next = all[all.indexOf(t) + 1];
+  const box = t.closest('form') || t.closest('.card') || document, all = [...box.querySelectorAll('[data-k]')].filter(el => !el.closest('[hidden]')), next = all[all.indexOf(t) + 1];
   if (next) next.focus(); else t.blur();
 });
 
@@ -151,6 +159,7 @@ function renderAll() {
   $('v-home').hidden = !!r; $('v-rec').hidden = !r; $('back').hidden = !r; $('bar').hidden = !r;
   if (r) renderRec(r); else renderHome();
   renderStore();
+  if ($('sd').open) { if (r) openSend(); else $('sd').close(); } // an open message sheet shows the record as it is now (after an Undo or a sync)
 }
 function locLine(r) {
   const l = L();
@@ -162,7 +171,7 @@ function renderHome() {
   $('recn').textContent = list.length ? String(list.length) : '';
   $('reclist').innerHTML = list.length ? list.map(r => '<li class="rec"><button type="button" data-open="' + r.id + '"><b>' + esc(r.name || l.unnamed)
     + (r.sentAt ? '<span class="badge">' + esc(l.sent) + '</span>' : '') + '</b><span class="meta">' + esc(locLine(r)) + '</span></button><span class="n">'
-    + esc(countTxt(r.items.length)) + '</span></li>').join('') : '<li class="empty">' + esc(l.emptyRecs) + '</li>';
+    + esc(countTxt(total(r))) + '</span></li>').join('') : '<li class="empty">' + esc(l.emptyRecs) + '</li>';
   if (!$('n-date').value) $('n-date').value = today();
 }
 const itemTitle = it => {
@@ -172,9 +181,11 @@ const itemTitle = it => {
 function renderRec(r) {
   const l = L();
   ['name'].concat(REC).forEach(k => { const el = $('r-' + k); if (document.activeElement !== el) el.value = r[k] || ''; });
-  $('itemn').textContent = r.items.length ? countTxt(r.items.length) : '';
+  $('itemn').textContent = r.items.length ? countTxt(total(r)) : '';
+  const sub = it => isBatch(it) ? (it.units.length ? fmt(l.batchOf, { n: it.units.length }) : l.batchEmpty) : (it.serial || l.noSerial);
+  const ok = it => isBatch(it) ? it.units.length : it.serial;
   $('items').innerHTML = r.items.length ? r.items.map((it, i) => '<li class="it"><span class="no">' + (i + 1) + '</span><button type="button" data-edit="' + it.id + '"><b>'
-    + esc(itemTitle(it) || fmt(l.itemN, { n: i + 1 })) + '</b><span class="sn' + (it.serial ? '' : ' warn') + '"><bdi>' + esc(it.serial || l.noSerial) + '</bdi></span></button>'
+    + esc(itemTitle(it) || fmt(l.itemN, { n: i + 1 })) + '</b><span class="sn' + (ok(it) ? '' : ' warn') + '"><bdi>' + esc(sub(it)) + '</bdi></span></button>'
     + '<button type="button" class="ib" data-del="' + it.id + '" aria-label="' + esc(l.del + ' ' + (i + 1)) + '">' + TRASH + '</button></li>').join('')
     : '<li class="empty">' + esc(l.noItems) + '</li>';
   $('addSim').disabled = !r.items.length;
@@ -216,6 +227,7 @@ const lastSimilar = r => { const last = r.items[r.items.length - 1]; if (!last) 
 $('add').addEventListener('click', () => { const r = cur(); if (r) openEditor(r.id, null, null); });
 $('add2').addEventListener('click', () => { const r = cur(); if (r) openEditor(r.id, null, null); });
 $('addSim').addEventListener('click', () => { const r = cur(); if (r) openEditor(r.id, null, lastSimilar(r)); });
+$('addBatch').addEventListener('click', () => { const r = cur(); if (r) openEditor(r.id, null, null, true); });
 $('delRec').addEventListener('click', () => {
   const r = cur(); if (!r) return;
   delete S.recs[r.id]; S.gone[r.id] = Date.now(); persist(r.id); go('');
@@ -224,30 +236,159 @@ $('delRec').addEventListener('click', () => {
 
 // ---------- item editor ----------
 const ed = $('ed');
-let edRec = null, edItem = null, edStart = '';
-function openEditor(rid, iid, preset) {
+// edBatch: the sheet holds a batch. edUnits: its serials while editing. edOmit: fields left out of it. edRun: which opening of the sheet.
+let edRec = null, edItem = null, edStart = '', edBatch = false, edUnits = [], edOmit = new Set(), edRun = 0;
+function openEditor(rid, iid, preset, asBatch) {
   const r = S.recs[rid]; if (!r) return;
   const l = L(), i = r.items.findIndex(x => x.id === iid), it = i >= 0 ? r.items[i] : null;
-  edRec = rid; edItem = it ? it.id : null;
-  $('ed-h').textContent = it ? fmt(l.itemN, { n: i + 1 }) : l.newItem + ' · ' + fmt(l.itemN, { n: r.items.length + 1 });
+  edRec = rid; edItem = it ? it.id : null; edRun++;
+  edBatch = it ? isBatch(it) : !!asBatch;
+  edUnits = unitsOf(it).map(u => ({ serial: u.serial || '', note: u.note || '' }));
+  edOmit = new Set(isBatch(it) ? it.omit || [] : []);
   $('ed-ctx').textContent = [r.name, locLine(r)].filter(Boolean).join(' · ');
   ITEM.forEach(k => { $('i-' + k).value = (it ? it[k] : preset && preset[k]) || ''; });
+  $('u-next').value = '';
   $('ed-del').hidden = !it;
   $('ed-save').textContent = it ? l.save : l.saveDone; // a new item saves, then opens the WhatsApp message
-  itemInput();
+  syncMode(); itemInput();
   edStart = JSON.stringify(readItem());
   if (!ed.open) ed.showModal();
   ed.querySelector('.db').scrollTop = 0; ed.scrollTop = 0;
 }
+// One item or a batch: in a batch the serial field becomes the list of serials, and left-out fields are hidden.
+function syncMode() {
+  if (!edRec) return;
+  const l = L(), r = S.recs[edRec], i = r ? r.items.findIndex(x => x.id === edItem) : -1, n = i >= 0 ? i + 1 : (r ? r.items.length + 1 : 1);
+  $('ed-h').textContent = i >= 0 ? fmt(l.itemN, { n }) + (edBatch ? ' · ' + l.batch : '') : (edBatch ? l.newBatch : l.newItem) + ' · ' + fmt(l.itemN, { n });
+  $('m-one').setAttribute('aria-pressed', String(!edBatch)); $('m-batch').setAttribute('aria-pressed', String(edBatch));
+  ['b-top', 'b-units', 'ed-cam'].forEach(id => { $(id).hidden = !edBatch; });
+  ['ed-keepl', 'ed-next'].forEach(id => { $(id).hidden = edBatch; });
+  $('i-serial').closest('.fld').hidden = edBatch;
+  $('b-omit').innerHTML = OMITTABLE.map(k => '<button type="button" class="chip omit" data-omit="' + k + '" aria-pressed="false">' + esc(l.f[k]) + '</button>').join('');
+  syncOmit(); renderUnits(); syncLike();
+}
+function syncOmit() {
+  OMITTABLE.forEach(k => { $('i-' + k).closest('.fld').hidden = edBatch && edOmit.has(k); });
+  $('b-omit').querySelectorAll('[data-omit]').forEach(c => c.setAttribute('aria-pressed', String(edOmit.has(c.dataset.omit))));
+}
+// A new batch can start like the last one: type, maker, model, part number, warranty, owner and the fields left out.
+function syncLike() {
+  const lb = S.lastBatch, b = $('b-like');
+  const show = !!(edBatch && !edItem && lb && SIMILAR.every(k => !$('i-' + k).value.trim()));
+  b.hidden = !show;
+  if (show) b.innerHTML = COPY + '<span>' + esc(fmt(L().likeLast, { t: itemTitle(lb) || lb.pn || '' })) + '</span>';
+}
+function setMode(batch) {
+  if (batch === edBatch) return;
+  if (batch) { // the serial typed so far becomes the batch's first
+    const s = $('i-serial').value.trim().toUpperCase();
+    edUnits = s ? [{ serial: s, note: '' }] : [];
+    $('i-serial').value = '';
+  } else {
+    const us = readUnits();
+    if (us.length > 1) { toast(L().noSplit); return; }
+    $('i-serial').value = us[0] ? us[0].serial : '';
+    if (us[0] && us[0].note) $('i-notes').value = [$('i-notes').value.trim(), us[0].note].filter(Boolean).join(' · ');
+    edUnits = []; $('u-next').value = '';
+  }
+  edBatch = batch;
+  syncMode(); itemInput();
+}
+$('m-one').addEventListener('click', () => setMode(false));
+$('m-batch').addEventListener('click', () => setMode(true));
+$('b-omit').addEventListener('click', e => {
+  const c = e.target.closest('[data-omit]'); if (!c) return;
+  if (edOmit.has(c.dataset.omit)) edOmit.delete(c.dataset.omit); else edOmit.add(c.dataset.omit);
+  syncOmit();
+});
+$('b-like').addEventListener('click', () => {
+  const lb = S.lastBatch; if (!lb) return;
+  SIMILAR.forEach(k => { $('i-' + k).value = lb[k] || ''; });
+  edOmit = new Set(lb.omit || []);
+  syncOmit(); itemInput();
+});
+
+// ---------- a batch's serials ----------
+function renderUnits() {
+  const l = L();
+  $('u-list').innerHTML = edUnits.map((u, j) => {
+    const open = u.open || u.note;
+    return '<li class="unit" data-u="' + j + '"><span class="no">' + (j + 1) + '</span>'
+      + '<input class="caps u-sn" value="' + esc(u.serial) + '" dir="auto" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next" aria-label="' + esc(fmt(l.unitSerial, { n: j + 1 })) + '">'
+      + '<button type="button" class="ib u-nb" aria-expanded="' + !!open + '" aria-label="' + esc(fmt(l.unitNoteA, { n: j + 1 })) + '">' + NOTE + '</button>'
+      + '<button type="button" class="ib u-del" aria-label="' + esc(fmt(l.unitDel, { n: j + 1 })) + '">' + TRASH + '</button>'
+      + (open ? '<input class="u-note" value="' + esc(u.note) + '" dir="auto" enterkeyhint="done" placeholder="' + esc(l.ph.unitNote) + '" aria-label="' + esc(fmt(l.unitNoteA, { n: j + 1 })) + '">' : '')
+      + '</li>';
+  }).join('');
+  $('u-no').textContent = String(edUnits.length + 1);
+  $('b-count').textContent = edUnits.length ? countTxt(edUnits.length) : '';
+  markDups();
+}
+function markDups() { // the same serial twice in one batch: both are marked
+  const ins = [...$('u-list').querySelectorAll('.u-sn')], vals = ins.map(x => x.value.trim().toUpperCase());
+  ins.forEach((x, j) => { if (vals[j] && vals.indexOf(vals[j]) !== vals.lastIndexOf(vals[j])) x.setAttribute('aria-invalid', 'true'); else x.removeAttribute('aria-invalid'); });
+}
+// Which other item in this record already has the serial (as its own or in a batch), or -1.
+const elsewhere = s => { const r = S.recs[edRec]; return r ? r.items.findIndex(x => x.id !== edItem && (x.serial === s || unitsOf(x).some(u => u.serial === s))) : -1; };
+// Adds a serial to the batch. A repeat within the batch is refused; one logged in another item is added, with a warning.
+function addUnit(raw) {
+  const l = L(), s = String(raw || '').trim().toUpperCase();
+  if (!s) return { ok: false, msg: '' };
+  const j = edUnits.findIndex(u => u.serial.trim().toUpperCase() === s);
+  if (j >= 0) return { ok: false, msg: fmt(l.unitDup, { n: j + 1 }) };
+  edUnits.push({ serial: s, note: '' });
+  if ($('u-next').value.trim().toUpperCase() === s) $('u-next').value = '';
+  renderUnits();
+  $('u-next').closest('.unit').scrollIntoView({ block: 'nearest' });
+  const k = elsewhere(s);
+  return { ok: true, warn: k >= 0, msg: fmt(l.unitAdded, { n: edUnits.length }) + (k >= 0 ? ' ' + fmt(l.dup, { n: k + 1 }) : '') };
+}
+// The serials as saved: in capitals, empty rows dropped, and the one still in the "next serial" box included.
+function readUnits() {
+  const out = edUnits.map(u => ({ serial: u.serial.trim().toUpperCase(), note: u.note.trim() })).filter(u => u.serial || u.note);
+  const p = $('u-next').value.trim().toUpperCase();
+  if (p && !out.some(u => u.serial === p)) out.push({ serial: p, note: '' });
+  return out;
+}
+const typedUnit = () => { const a = addUnit($('u-next').value); if (a.msg && (!a.ok || a.warn)) toast(a.msg); };
+$('u-add').addEventListener('click', typedUnit);
+$('u-next').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); typedUnit(); } });
+$('u-list').addEventListener('input', e => {
+  const li = e.target.closest('[data-u]'), u = li && edUnits[+li.dataset.u]; if (!u) return;
+  if (e.target.classList.contains('u-sn')) { u.serial = e.target.value; markDups(); } else if (e.target.classList.contains('u-note')) u.note = e.target.value;
+});
+$('u-list').addEventListener('keydown', e => {
+  const t = e.target; if (e.key !== 'Enter' || t.tagName !== 'INPUT') return;
+  e.preventDefault();
+  if (!t.classList.contains('u-sn')) { t.blur(); return; }
+  const nx = t.closest('[data-u]').nextElementSibling;
+  (nx ? nx.querySelector('.u-sn') : $('u-next')).focus();
+});
+$('u-list').addEventListener('click', e => {
+  const li = e.target.closest('[data-u]'), j = li ? +li.dataset.u : -1, u = edUnits[j]; if (!u) return;
+  if (e.target.closest('.u-nb')) { // opens the unit's own note; an empty one closes again
+    u.open = !(li.querySelector('.u-note') && !u.note.trim()); renderUnits();
+    const n = u.open && $('u-list').children[j].querySelector('.u-note'); if (n) n.focus();
+  } else if (e.target.closest('.u-del')) {
+    const run = edRun, [gone] = edUnits.splice(j, 1); renderUnits();
+    toast(L().unitRemoved, () => { if (run !== edRun || !ed.open) return; edUnits.splice(Math.min(j, edUnits.length), 0, gone); renderUnits(); });
+  }
+});
+
 function readItem() {
   const o = {}; ITEM.forEach(k => { o[k] = $('i-' + k).value.trim(); });
   o.serial = o.serial.toUpperCase(); o.pn = o.pn.toUpperCase();
+  if (edBatch) {
+    o.serial = '';
+    OMITTABLE.forEach(k => { if (edOmit.has(k)) o[k] = ''; });
+    o.units = readUnits(); o.omit = OMITTABLE.filter(k => edOmit.has(k));
+  }
   return o;
 }
 function itemInput() {
-  syncChips();
-  const r = S.recs[edRec], s = $('i-serial').value.trim().toUpperCase(), note = $('dupnote');
-  const j = r && s ? r.items.findIndex(x => x.id !== edItem && x.serial === s) : -1;
+  syncChips(); syncLike();
+  const s = $('i-serial').value.trim().toUpperCase(), note = $('dupnote');
+  const j = s ? elsewhere(s) : -1;
   note.hidden = j < 0; if (j >= 0) note.textContent = fmt(L().dup, { n: j + 1 });
 }
 $('i-grid').addEventListener('input', itemInput);
@@ -261,15 +402,15 @@ $('i-grid').addEventListener('click', e => {
 function saveItem(next, quiet) {
   const r = S.recs[edRec]; if (!r) { ed.close(); return false; }
   const v = readItem();
-  if (!ITEM.some(k => v[k])) { if (quiet) ed.close(); else toast(L().needSome); return false; }
-  let it = r.items.find(x => x.id === edItem);
-  const prev = it ? Object.assign({}, it) : null;
-  if (it) Object.assign(it, v); else { it = Object.assign({ id: 'i' + uid() }, v); r.items.push(it); }
+  if (!ITEM.some(k => v[k]) && !(v.units && v.units.length)) { if (quiet) ed.close(); else toast(L().needSome); return false; }
+  const i = r.items.findIndex(x => x.id === edItem), prev = i >= 0 ? clone(r.items[i]) : null;
+  const it = Object.assign({ id: prev ? prev.id : 'i' + uid() }, v); // a batch turned back into one item drops its units
+  if (i >= 0) r.items[i] = it; else r.items.push(it);
+  if (v.units && SIMILAR.some(k => v[k])) { S.lastBatch = { omit: v.omit }; SIMILAR.forEach(k => { S.lastBatch[k] = v[k]; }); }
   remember(v); touch(r); persist(r.id); renderAll();
-  const id = it.id;
-  toast(fmt(L().saved, { n: r.items.length }), quiet ? () => {
-    const i = r.items.findIndex(x => x.id === id); if (i < 0) return;
-    if (prev) Object.assign(r.items[i], prev); else r.items.splice(i, 1);
+  toast(fmt(L().saved, { n: total(r) }), quiet ? () => {
+    const j = r.items.findIndex(x => x.id === it.id); if (j < 0) return;
+    if (prev) r.items[j] = prev; else r.items.splice(j, 1);
     touch(r); persist(r.id); renderAll();
   } : null);
   if (next) openEditor(r.id, null, $('ed-keep').checked ? lastSimilar(r) : null); else ed.close();
@@ -294,15 +435,24 @@ function buildMsg(r) {
   const loc = ['floor', 'dept', 'room'].filter(k => r[k]).map(k => l.f[k] + ': ' + r[k]).join(' · ');
   if (loc) out.push(loc);
   if (r.date) out.push(l.f.date + ': ' + fmtDate(r.date));
-  out.push(l.msgItems + ': ' + r.items.length);
+  out.push(l.msgItems + ': ' + total(r));
+  const line = s => String(s).replace(/\n+/g, ' / ');
   r.items.forEach((it, i) => {
-    out.push('', '*' + (i + 1) + '. ' + (itemTitle(it) || fmt(l.itemN, { n: i + 1 })) + '*');
-    ['serial', 'pn', 'warranty', 'owner', 'stUser', 'stBranch', 'stClass', 'notes'].forEach(k => { if (it[k]) out.push(l.f[k] + ': ' + it[k].replace(/\n+/g, ' / ')); });
+    // A batch: its shared details once, then its serials as a numbered list. One serial reads as a single item.
+    const us = unitsOf(it), many = us.length > 1, v = Object.assign({}, it);
+    if (us.length === 1) { v.serial = us[0].serial; v.notes = [it.notes, us[0].note].filter(Boolean).join(' · '); }
+    out.push('', '*' + (i + 1) + '. ' + (itemTitle(it) || fmt(l.itemN, { n: i + 1 })) + (many ? ' · ' + fmt(l.unitsN, { n: us.length }) : '') + '*');
+    ['serial', 'pn', 'warranty', 'owner', 'stUser', 'stBranch', 'stClass', 'notes'].forEach(k => { if (v[k]) out.push(l.f[k] + ': ' + line(v[k])); });
+    if (many) { out.push(l.unitsH + ':'); us.forEach((u, j) => out.push((j + 1) + '. ' + (u.serial || l.noSerial) + (u.note ? ' – ' + line(u.note) : ''))); }
   });
   return out.join('\n');
 }
 const cell = v => String(v || '').replace(/[\t\r\n]+/g, ' ');
-const buildXl = r => r.items.map(it => XL.map(k => cell(REC.includes(k) ? (k === 'date' ? fmtDate(r.date) : r[k]) : it[k])).join('\t')).join('\n');
+// One row per device: a batch gives a row for each serial, with the shared details repeated and its own note added.
+const xlRow = (r, it, serial, notes) => XL.map(k => cell(REC.includes(k) ? (k === 'date' ? fmtDate(r.date) : r[k]) : k === 'serial' ? serial : k === 'notes' ? notes : it[k])).join('\t');
+const buildXl = r => r.items.flatMap(it => unitsOf(it).length
+  ? it.units.map(u => xlRow(r, it, u.serial, [it.notes, u.note].filter(Boolean).join(' · ')))
+  : [xlRow(r, it, it.serial, it.notes)]).join('\n');
 function copyText(text) {
   const legacy = () => {
     // Put it in the open sheet: behind a modal dialog the page is inert and nothing there can be selected.
@@ -322,8 +472,8 @@ if (HOME_APP) $('sd-wa').removeAttribute('target');
 function openSend() {
   const r = cur(); if (!r) return;
   const l = L(), msg = buildMsg(r);
-  $('sd-sub').textContent = (r.name || l.unnamed) + ' · ' + countTxt(r.items.length);
-  $('sd-msg').textContent = msg;
+  $('sd-sub').textContent = (r.name || l.unnamed) + ' · ' + countTxt(total(r));
+  if ($('sd-msg').textContent !== msg) $('sd-msg').textContent = msg; // unchanged: keep a selection made for copying by hand
   $('sd-note').textContent = l.waNote + (msg.length > 3500 ? ' ' + l.longMsg : '');
   $('sd-wa').href = (HOME_APP ? 'whatsapp://send?text=' : 'https://wa.me/?text=') + encodeURIComponent(msg);
   $('sd-xl').disabled = !r.items.length;
@@ -341,19 +491,30 @@ $('sd-copy').addEventListener('click', async () => {
 $('sd-wa').addEventListener('click', () => { const r = cur(); if (r) markSent(r); });
 $('sd-xl').addEventListener('click', async () => {
   const r = cur(); if (!r) return;
-  toast((await copyText(buildXl(r))) ? fmt(L().copiedXl, { n: r.items.length }) : L().manual);
+  toast((await copyText(buildXl(r))) ? fmt(L().copiedXl, { n: total(r) }) : L().manual);
 });
 
 // ---------- toast ----------
+// The toast goes inside the sheet on top, if one is open: an open sheet makes the rest of the page inert,
+// and its Undo has to stay tappable.
+function placeToast() {
+  const t = $('toast'), open = document.querySelectorAll('dialog[open]'), host = open[open.length - 1] || document.body;
+  if (t.parentNode !== host) host.appendChild(t); // moving it closes the popover; it opens again below
+  t.classList.toggle('up', host !== document.body); // over a sheet: at the top, clear of its buttons
+  if (t.showPopover) { try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (e) {} } // top layer, so the sheet can't cover it
+}
 let tt = 0;
 function toast(text, undo) {
   const t = $('toast');
   t.innerHTML = '<span>' + esc(text) + '</span>' + (undo ? '<button type="button">' + esc(L().undo) + '</button>' : '');
   if (undo) t.querySelector('button').addEventListener('click', () => { undo(); t.classList.remove('on'); });
-  t.classList.toggle('up', !!document.querySelector('dialog[open]')); // over an open sheet: at the top, clear of its buttons
-  if (t.showPopover) { try { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); } catch (e) {} } // top layer, so a sheet can't hide it
+  placeToast();
   t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), undo ? 6000 : 2800);
 }
+// A sheet that opens or closes while the toast is showing takes it, or hands it on to the sheet below or the page.
+// (Dialogs have no open event that iOS fires, so watch the attribute.)
+const refloat = new MutationObserver(() => { if ($('toast').classList.contains('on')) placeToast(); });
+document.querySelectorAll('dialog').forEach(d => refloat.observe(d, { attributes: true, attributeFilter: ['open'] }));
 
 // ---------- language ----------
 function applyLang() {
@@ -361,19 +522,26 @@ function applyLang() {
   root.lang = lang; root.dir = lang === 'he' ? 'rtl' : 'ltr';
   document.querySelectorAll('[data-t]').forEach(el => { if (l[el.dataset.t] != null) el.textContent = l[el.dataset.t]; });
   document.querySelectorAll('[data-tp]').forEach(el => { el.placeholder = l.ph[el.dataset.tp] || ''; });
+  document.querySelectorAll('[data-ta]').forEach(el => { el.setAttribute('aria-label', l[el.dataset.ta] || ''); });
   document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
   buildGrid('n-grid', 'n-', REC); buildGrid('r-grid', 'r-', REC); buildGrid('i-grid', 'i-', ITEM);
+  syncMode(); // the item fields were rebuilt: hide a batch's serial and left-out fields again
   S.lang = lang; saveLocal(); renderAll();
   document.dispatchEvent(new Event('ql-lang'));
 }
 document.querySelectorAll('.lang button').forEach(b => b.addEventListener('click', () => { lang = b.dataset.lang; applyLang(); }));
 
 // ---------- for scan.js ----------
+// In a batch a serial read from a label goes into the batch's list; set() then returns what to tell the person.
 window.QL = {
   L, esc, fmt, toast, SCAN, ITEM, CAPS, MAKERS,
-  label: k => L().f[k],
-  get: k => { const el = $('i-' + k); return el ? el.value.trim() : ''; },
-  set: (k, v) => { const el = $('i-' + k); if (el) { el.value = v; itemInput(); } }
+  label: k => (edBatch && k === 'serial' ? fmt(L().unitSerial, { n: edUnits.length + 1 }) : L().f[k]),
+  get: k => { const el = edBatch && k === 'serial' ? $('u-next') : $('i-' + k); return el ? el.value.trim() : ''; },
+  set: (k, v) => {
+    if (edBatch && k === 'serial') return addUnit(v).msg;
+    const el = $('i-' + k); if (el) { el.value = v; itemInput(); }
+  },
+  skip: k => edBatch && edOmit.has(k) // left out of this batch: not offered from a label
 };
 
 renderLists();

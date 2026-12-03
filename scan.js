@@ -86,7 +86,7 @@ const words = txt => [...new Set(txt.toUpperCase().split(/[\s,;:()[\]{}"'<>]+/).
 const norm = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
 function fromText(text, t) {
   const out = [], txt = String(text || '').replace(/\r/g, '');
-  const add = (k, v) => { if (v && !out.some(s => s.k === k)) out.push({ k, v, on: k === t || !Q.get(k) }); };
+  const add = (k, v) => { if (v && !Q.skip(k) && !out.some(s => s.k === k)) out.push({ k, v, on: k === t || !Q.get(k) }); };
   LBL.forEach(([k, re]) => {
     const m = txt.match(re); if (!m) return;
     let v = m[1].replace(/\s{2,}/g, ' ').replace(/[\s.:;,\-]+$/, '').trim();
@@ -146,6 +146,7 @@ function fromClaude(o) {
     let v = o && o[src]; if (v == null || typeof v === 'object') return;
     v = String(v).trim().slice(0, 120); if (!v) return;
     const k = MAP[src];
+    if (Q.skip(k)) return; // left out of this batch
     if (k === 'type') { if (!TYPE_KEYS.includes(v)) return; v = l.types[v]; }
     if (k === 'serial' || k === 'pn') v = v.toUpperCase();
     out.push({ k, v, on: k === target || !Q.get(k) });
@@ -193,7 +194,7 @@ function shoot(fromDialog) {
   fromDialog.appendChild(cam); // keep the input inside the top dialog so the picker isn't blocked
   cam.value = ''; cam.click();
 }
-$('i-grid').addEventListener('click', e => {
+ed.addEventListener('click', e => { // field cameras, and in a batch the next-serial cameras
   const b = e.target.closest('[data-scan]'); if (!b) return;
   target = b.dataset.scan; shoot(ed);
   if (LOCAL) { textReader().catch(() => {}); if (!BD) lib('bar').catch(() => {}); } // get the readers ready while the photo is taken
@@ -212,13 +213,14 @@ cam.addEventListener('change', async () => {
 $('sc-sug').addEventListener('change', e => { const i = e.target.dataset.i; if (i != null && sugg[i]) { sugg[i].on = e.target.checked; $('sc-fill').disabled = !sugg.some(s => s.on); } });
 $('sc-other').addEventListener('click', e => {
   const b = e.target.closest('[data-v]'); if (!b || !target) return;
-  Q.set(target, target === 'serial' || target === 'pn' ? b.dataset.v.toUpperCase() : b.dataset.v);
-  Q.toast(Q.fmt(Q.L().filled, { n: 1 })); sc.close();
+  const m = Q.set(target, target === 'serial' || target === 'pn' ? b.dataset.v.toUpperCase() : b.dataset.v);
+  Q.toast(typeof m === 'string' ? m : Q.fmt(Q.L().filled, { n: 1 })); sc.close();
 });
 $('sc-fill').addEventListener('click', () => {
-  const on = sugg.filter(s => s.on);
-  on.forEach(s => Q.set(s.k, s.v));
-  Q.toast(Q.fmt(Q.L().filled, { n: on.length })); sc.close();
+  // A batch's serial answers with its own message ("Serial 5 added", or that it's already there); fields are counted.
+  let said = '', n = 0;
+  sugg.filter(s => s.on).forEach(s => { const m = Q.set(s.k, s.v); if (typeof m === 'string') said = m; else n++; });
+  Q.toast([said, n ? Q.fmt(Q.L().filled, { n }) : ''].filter(Boolean).join(' ')); sc.close();
 });
 $('sc-retake').addEventListener('click', () => shoot(sc));
 $('sc-deep').addEventListener('click', () => run('default'));
