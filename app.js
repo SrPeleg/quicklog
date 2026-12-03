@@ -236,6 +236,9 @@ $('delRec').addEventListener('click', () => {
 
 // ---------- item editor ----------
 const ed = $('ed');
+// The iPhone's own Scan Text reads a label straight into a field, no photo needed. The tip stays until it's hidden.
+const IOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+$('tip-live-x').addEventListener('click', () => { S.tipLive = 1; saveLocal(); $('tip-live').hidden = true; });
 // edBatch: the sheet holds a batch. edUnits: its serials while editing. edOmit: fields left out of it. edRun: which opening of the sheet.
 let edRec = null, edItem = null, edStart = '', edBatch = false, edUnits = [], edOmit = new Set(), edRun = 0;
 function openEditor(rid, iid, preset, asBatch) {
@@ -249,6 +252,7 @@ function openEditor(rid, iid, preset, asBatch) {
   ITEM.forEach(k => { $('i-' + k).value = (it ? it[k] : preset && preset[k]) || ''; });
   $('u-next').value = '';
   $('ed-del').hidden = !it;
+  $('tip-live').hidden = !IOS || !!S.tipLive;
   $('ed-save').textContent = it ? l.save : l.saveDone; // a new item saves, then opens the WhatsApp message
   syncMode(); itemInput();
   edStart = JSON.stringify(readItem());
@@ -541,7 +545,9 @@ window.QL = {
     if (edBatch && k === 'serial') return addUnit(v).msg;
     const el = $('i-' + k); if (el) { el.value = v; itemInput(); }
   },
-  skip: k => edBatch && edOmit.has(k) // left out of this batch: not offered from a label
+  skip: k => edBatch && edOmit.has(k), // left out of this batch: not offered from a label
+  run: () => edRun, // which opening of the item sheet: a label photo belongs to one item
+  batch: () => edBatch
 };
 
 renderLists();

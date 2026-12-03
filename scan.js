@@ -1,4 +1,4 @@
-// QuickLog scanner: a photo from the phone camera, then suggestions the person confirms before anything is filled.
+// QuickLog scanner: one photo of a label fills several fields. Every value shows in the sheet first, to fix or move.
 // In Claude, Claude reads the label (sample capability), plus native barcode reading where the browser has it.
 // Anywhere else (GitHub Pages, the local server) the phone reads it itself: barcodes with BarcodeDetector or a
 // WebAssembly polyfill, and text with Tesseract.js. Both load on first use, pinned and checked by integrity hash.
@@ -13,7 +13,14 @@ const LIB = {
 };
 const MAP = { serial: 'serial', partNumber: 'pn', model: 'model', manufacturer: 'maker', warranty: 'warranty', type: 'type' };
 const TYPE_KEYS = ['desktop', 'laptop', 'monitor', 'projector', 'board', 'printer', 'tablet', 'network', 'other'];
-let sample = null, canImg = false, denied = false, target = null, photo = null, url = '', ctl = null, codes = [], sugg = [], seq = 0;
+const ROWS = ['serial', 'model', 'pn', 'warranty', 'maker']; // what labels carry; type joins when Claude names one
+let sample = null, canImg = false, denied = false, target = null, ctl = null, seq = 0;
+// The photo: the camera's file (barcodes are read at full size), a smaller copy for text, and which opening of the item sheet it's for.
+let orig = null, photo = null, url = '', keptRun = -1;
+// What was read: barcodes, values found for fields, other texts. read: this photo has been read.
+let codes = [], sugg = [], extra = [], read = false;
+// The sheet: the values it will fill in, the rows the person changed, and the text waiting for its field.
+let vals = {}, touched = {}, pick = null;
 
 // In Claude the camera buttons show only when something can read the photo. Elsewhere the phone always can.
 if (!LOCAL) (async () => {
@@ -57,12 +64,28 @@ function lib(name) { // one pinned script, loaded once
     document.head.appendChild(s);
   }));
 }
-async function readBarcodes(blob) {
+async function bitmapFor(src) { // at most 16 million pixels, the most an iPhone canvas holds
+  const bmp = await createImageBitmap(src), px = bmp.width * bmp.height;
+  if (px <= 16e6) return bmp;
+  const k = Math.sqrt(16e6 / px), c = document.createElement('canvas');
+  c.width = Math.floor(bmp.width * k); c.height = Math.floor(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  return c;
+}
+async function readBarcodes(...srcs) { // the full-size photo first, where thin bars survive, then the smaller copy
   try {
     if (!('BarcodeDetector' in window)) { if (!LOCAL) return []; await lib('bar'); }
-    const found = await new window.BarcodeDetector().detect(await createImageBitmap(blob));
-    return [...new Set(found.map(x => String(x.rawValue || '').trim()).filter(Boolean))].slice(0, 8);
-  } catch (e) { return []; }
+    const det = new window.BarcodeDetector();
+    for (const src of srcs.filter(Boolean)) {
+      let img = null;
+      try {
+        img = await bitmapFor(src);
+        const found = [...new Set((await det.detect(img)).map(x => String(x.rawValue || '').trim()).filter(Boolean))].slice(0, 8);
+        if (found.length) return found;
+      } catch (e) {} finally { if (img && img.close) img.close(); }
+    }
+  } catch (e) {}
+  return [];
 }
 let reader = null, onProg = null;
 function textReader() {
@@ -86,7 +109,7 @@ const words = txt => [...new Set(txt.toUpperCase().split(/[\s,;:()[\]{}"'<>]+/).
 const norm = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
 function fromText(text, t) {
   const out = [], txt = String(text || '').replace(/\r/g, '');
-  const add = (k, v) => { if (v && !Q.skip(k) && !out.some(s => s.k === k)) out.push({ k, v, on: k === t || !Q.get(k) }); };
+  const add = (k, v) => { if (v && !Q.skip(k) && !out.some(s => s.k === k)) out.push({ k, v }); };
   LBL.forEach(([k, re]) => {
     const m = txt.match(re); if (!m) return;
     let v = m[1].replace(/\s{2,}/g, ' ').replace(/[\s.:;,\-]+$/, '').trim();
@@ -99,46 +122,26 @@ function fromText(text, t) {
   if (mk) add('maker', mk);
   const w = words(txt);
   if (Q.CAPS.has(t)) add(t, (codes[0] || w[0] || '').toUpperCase()); // nothing labelled for this field: best guess
-  out.sort((a, b) => (b.k === t) - (a.k === t));
   const have = new Set(out.map(s => s.v).concat(codes));
   const lines = txt.split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(s => s.length >= 3 && s.length <= 40 && /[A-Za-z0-9]/.test(s));
   out.extra = [...new Set(w.concat(lines))].filter(v => !have.has(v)).slice(0, 12).map(v => ({ v }));
   return out;
 }
-async function runLocal() {
-  const l = Q.L(), my = ++seq, t = target;
-  sugg = []; codes = []; renderSug();
+async function runLocal(my) {
+  const l = Q.L(), t = target;
   status(l.localReading, true);
   onProg = m => {
     if (my !== seq) return;
     status(Q.fmt(/recogn/i.test(m.status || '') ? l.localReadingP : l.localPrep, { p: Math.round((m.progress || 0) * 100) }), true);
   };
-  const bc = readBarcodes(photo);
+  const bc = readBarcodes(orig, photo);
   let text = null;
   try { text = (await (await textReader()).recognize(photo)).data.text || ''; } catch (e) { text = null; }
   const b = await bc;
   if (my !== seq) return;
-  codes = b; sugg = fromText(text, t);
-  status(sugg.length || codes.length || sugg.extra.length ? l.found : text === null ? l.localFail : l.none, false);
-  renderSug();
-}
-
-// ---------- dialog ----------
-function status(text, busy) {
-  $('sc-status').innerHTML = (busy ? '<span class="spin" aria-hidden="true"></span>' : '') + '<span>' + Q.esc(text) + '</span>';
-}
-function renderSug() {
-  const l = Q.L();
-  $('sc-sug').innerHTML = sugg.map((s, i) => {
-    const now = Q.get(s.k);
-    return '<li><label><input type="checkbox" data-i="' + i + '"' + (s.on ? ' checked' : '') + '><span>' + Q.esc(Q.label(s.k)) + '</span><bdi>' + Q.esc(s.v)
-      + (now && now !== s.v ? '<span class="was">' + Q.esc(Q.fmt(l.current, { v: now })) + '</span>' : '') + '</bdi></label></li>';
-  }).join('');
-  const chips = codes.map(v => ({ v, tag: l.barcode })).concat(sugg.extra || []);
-  $('sc-otherWrap').hidden = !chips.length;
-  $('sc-otherH').textContent = Q.fmt(l.other, { f: Q.label(target) });
-  $('sc-other').innerHTML = chips.map(c => '<button type="button" class="chip" data-v="' + Q.esc(c.v) + '">' + (c.tag ? Q.esc(c.tag) + ': ' : '') + '<bdi>' + Q.esc(c.v) + '</bdi></button>').join('');
-  $('sc-fill').disabled = !sugg.some(s => s.on);
+  codes = b; const s = fromText(text, t);
+  results(s, s.extra, text !== null);
+  status(sugg.length || codes.length || extra.length ? l.found : text === null ? l.localFail : l.none, false);
 }
 function fromClaude(o) {
   const l = Q.L(), out = [];
@@ -149,45 +152,124 @@ function fromClaude(o) {
     if (Q.skip(k)) return; // left out of this batch
     if (k === 'type') { if (!TYPE_KEYS.includes(v)) return; v = l.types[v]; }
     if (k === 'serial' || k === 'pn') v = v.toUpperCase();
-    out.push({ k, v, on: k === target || !Q.get(k) });
+    out.push({ k, v });
   });
-  out.sort((a, b) => (b.k === target) - (a.k === target));
   const have = new Set(out.map(s => s.v));
   out.extra = (Array.isArray(o && o.lines) ? o.lines : []).map(x => String(x == null ? '' : x).trim().slice(0, 120)).filter(v => v && !have.has(v)).slice(0, 12).map(v => ({ v }));
   return out;
 }
 
 async function run(tier) {
-  const l = Q.L();
-  if (ctl) ctl.abort();
+  const l = Q.L(), my = ++seq;
+  if (ctl) { ctl.abort(); ctl = null; }
   $('sc-deep').hidden = true;
-  if (LOCAL) return runLocal();
-  const bc = readBarcodes(photo);
+  if (LOCAL) return runLocal(my);
+  const bc = readBarcodes(orig, photo);
+  const onlyCode = () => (target && codes.length ? [{ k: target, v: codes[0] }] : []);
   if (!sample || !canImg || denied) {
-    codes = await bc; sugg = [];
-    if (target && codes.length) sugg = [{ k: target, v: codes[0], on: true }];
-    status(codes.length ? l.found : l.noClaude, false); renderSug(); return;
+    status(l.reading, true);
+    const b = await bc; if (my !== seq) return;
+    codes = b; results(onlyCode(), []);
+    status(codes.length ? l.found : l.noClaude, false); return;
   }
   status(tier === 'default' ? l.readingDeep : l.reading, true);
-  sugg = []; codes = []; renderSug();
   const c = ctl = new AbortController();
   try {
     const [o, b] = await Promise.all([sample.json(prompt(Q.label(target)), { images: [photo], modelTier: tier, signal: c.signal }), bc]);
-    if (c !== ctl) return;
-    codes = b; sugg = fromClaude(o);
-    if (!sugg.length && codes.length && target) sugg = [{ k: target, v: codes[0], on: true }];
-    status(sugg.length || codes.length || (sugg.extra || []).length ? l.found : l.none, false);
+    if (c !== ctl || my !== seq) return;
+    codes = b; const s = fromClaude(o);
+    results(s.length ? s : onlyCode(), s.extra);
+    status(sugg.length || codes.length || extra.length ? l.found : l.none, false);
     $('sc-deep').hidden = tier === 'default';
   } catch (e) {
-    if (c !== ctl) return;
-    codes = await bc;
+    if (c !== ctl || my !== seq) return;
+    codes = await bc; if (my !== seq) return;
     const code = e && e.code;
     if (code === 'cancelled') return;
     if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed', 'images_unavailable'].includes(code)) { denied = true; status(l.notGranted, false); }
     else { status(code === 'rate_limited' ? l.rate : code === 'image_rejected' ? l.imgBad : l.failed, false); $('sc-deep').hidden = code === 'rate_limited'; }
-    sugg = target && codes.length ? [{ k: target, v: codes[0], on: true }] : [];
+    results(onlyCode(), [], false); // opened again, this photo is read again
   }
-  renderSug();
+}
+
+// ---------- the sheet: a row for each field a label carries, and the texts found in the photo ----------
+// A text is tapped, then its field: one photo fills several fields. Rows can also be typed in, fixed or pasted into.
+const rowKeys = () => ROWS.concat(sugg.map(s => s.k).filter(k => !ROWS.includes(k))).filter(k => !Q.skip(k));
+const val = k => String(vals[k] || '').trim();
+const isNew = k => !!val(k) && val(k) !== Q.get(k);
+const usedBy = v => rowKeys().find(k => (val(k) || Q.get(k)).toUpperCase() === v.toUpperCase());
+function texts() { // barcodes first: they're exact
+  const seen = new Set(), out = [];
+  const add = (v, tag) => { v = String(v || '').trim(); const u = v.toUpperCase(); if (v && !seen.has(u)) { seen.add(u); out.push({ v, tag }); } };
+  codes.forEach(v => add(v, Q.L().barcode)); sugg.forEach(s => add(s.v)); extra.forEach(x => add(x.v));
+  return out.slice(0, 24);
+}
+function status(text, busy) {
+  $('sc-status').innerHTML = (busy ? '<span class="spin" aria-hidden="true"></span>' : '') + '<span>' + Q.esc(text) + '</span>';
+}
+function prefill() { // a value found for a field goes in when that field is empty, or when the photo was taken for it
+  rowKeys().forEach(k => {
+    if (touched[k]) return;
+    const s = sugg.find(x => x.k === k);
+    vals[k] = s && (k === target || !Q.get(k)) ? s.v : '';
+  });
+}
+function results(s, ex, done) { sugg = s || []; extra = ex || []; if (done !== false) read = true; prefill(); render(); }
+function render() { renderRows(); renderTexts(); syncFill(); }
+function renderRows() {
+  const l = Q.L(), keys = rowKeys(), box = $('sc-rows');
+  // Rebuilt only when the fields change, so a reading that ends mid-typing doesn't close the keyboard.
+  if (box.children.length !== keys.length || keys.some((k, i) => box.children[i].dataset.row !== k))
+    box.innerHTML = keys.map(k => '<li class="frow" data-row="' + k + '"><label for="sc-v-' + k + '"></label><input id="sc-v-' + k + '" data-k="' + k + '" dir="auto"'
+      + (Q.CAPS.has(k) ? ' class="caps" autocapitalize="characters"' : '') + ' autocorrect="off" spellcheck="false" enterkeyhint="next"></li>').join('');
+  keys.forEach((k, i) => {
+    const li = box.children[i], inp = li.querySelector('input'), now = Q.get(k);
+    li.querySelector('label').textContent = Q.label(k);
+    if (inp.value !== (vals[k] || '')) inp.value = vals[k] || '';
+    inp.placeholder = now ? Q.fmt(l.current, { v: '⁨' + now + '⁩' }) : ''; // the value isolated: a leading digit stays with it
+    sideOf(inp); li.classList.toggle('new', isNew(k));
+  });
+}
+// Empty, the row reads in the page's direction (its hint is a sentence); typed in, it follows what's typed.
+const sideOf = inp => { if (inp.value) inp.setAttribute('dir', 'auto'); else inp.removeAttribute('dir'); };
+function renderTexts() {
+  const l = Q.L(), list = texts();
+  $('sc-otherWrap').hidden = !list.length;
+  $('sc-otherH').textContent = l.texts;
+  $('sc-other').innerHTML = list.map((c, i) => {
+    const k = usedBy(c.v), open = pick === c.v;
+    return '<button type="button" class="chip' + (k ? ' used' : '') + '" data-i="' + i + '" aria-expanded="' + open + '">'
+      + (c.tag ? Q.esc(c.tag) + ': ' : '') + '<bdi>' + Q.esc(c.v) + '</bdi>' + (k ? '<span class="to">✓ ' + Q.esc(Q.label(k)) + '</span>' : '') + '</button>'
+      + (open ? '<div class="to-row" role="group" aria-label="' + Q.esc(l.putIn) + '"><p>' + Q.esc(l.putIn) + '</p>'
+        + rowKeys().map(f => '<button type="button" class="chip" data-to="' + f + '">' + Q.esc(Q.label(f)) + '</button>').join('') + '</div>' : '');
+  }).join('');
+}
+function syncFill() {
+  const n = rowKeys().filter(isNew).length, l = Q.L();
+  $('sc-fill').disabled = !n; $('sc-fill').textContent = n ? Q.fmt(l.fillN, { n }) : l.fill;
+}
+function place(k) { // the text waiting in pick goes into field k
+  if (pick == null || !k) return;
+  vals[k] = Q.CAPS.has(k) ? pick.toUpperCase() : pick; touched[k] = true; pick = null;
+  render();
+  const inp = $('sc-v-' + k), row = inp && inp.closest('.frow');
+  if (row) { row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+}
+function zoom(on) { // larger, to read the label by eye; it scrolls inside its frame
+  $('sc-shot').classList.toggle('zoom', on); $('sc-zoom').setAttribute('aria-pressed', String(on));
+  const s = $('sc-scroll');
+  if (on) requestAnimationFrame(() => { s.scrollLeft = (s.scrollWidth - s.clientWidth) / 2; s.scrollTop = (s.scrollHeight - s.clientHeight) / 2; });
+}
+function open(fresh) {
+  const l = Q.L();
+  $('sc-for').textContent = Q.fmt(l.scanFor, { f: Q.label(target) });
+  $('sc-img').alt = Q.label(target);
+  vals = {}; touched = {}; pick = null; zoom(false);
+  if (fresh) { codes = []; sugg = []; extra = []; read = false; }
+  prefill(); render();
+  if (!sc.open) sc.showModal();
+  sc.scrollTop = 0;
+  if (read) status(l.kept, false); else run('quick');
 }
 
 function shoot(fromDialog) {
@@ -196,38 +278,53 @@ function shoot(fromDialog) {
 }
 ed.addEventListener('click', e => { // field cameras, and in a batch the next-serial cameras
   const b = e.target.closest('[data-scan]'); if (!b) return;
-  target = b.dataset.scan; shoot(ed);
+  target = b.dataset.scan;
+  // The item's label photo serves its other fields too. A batch's next serial is another laptop: always a new photo.
+  if (photo && keptRun === Q.run() && !(Q.batch() && target === 'serial')) { open(false); return; }
+  shoot(ed);
   if (LOCAL) { textReader().catch(() => {}); if (!BD) lib('bar').catch(() => {}); } // get the readers ready while the photo is taken
 });
 cam.addEventListener('change', async () => {
   const f = cam.files && cam.files[0]; if (!f || !target) return;
-  photo = await shrink(f);
+  orig = f; photo = await shrink(f); keptRun = Q.run();
   if (url) URL.revokeObjectURL(url);
-  url = URL.createObjectURL(photo);
-  $('sc-img').src = url; $('sc-img').alt = Q.label(target);
-  $('sc-for').textContent = Q.fmt(Q.L().scanFor, { f: Q.label(target) });
-  sugg = []; codes = []; renderSug();
-  if (!sc.open) sc.showModal();
-  run('quick');
+  url = URL.createObjectURL(photo); $('sc-img').src = url;
+  open(true);
 });
-$('sc-sug').addEventListener('change', e => { const i = e.target.dataset.i; if (i != null && sugg[i]) { sugg[i].on = e.target.checked; $('sc-fill').disabled = !sugg.some(s => s.on); } });
 $('sc-other').addEventListener('click', e => {
-  const b = e.target.closest('[data-v]'); if (!b || !target) return;
-  const m = Q.set(target, target === 'serial' || target === 'pn' ? b.dataset.v.toUpperCase() : b.dataset.v);
-  Q.toast(typeof m === 'string' ? m : Q.fmt(Q.L().filled, { n: 1 })); sc.close();
+  const to = e.target.closest('[data-to]'); if (to) { place(to.dataset.to); return; }
+  const b = e.target.closest('[data-i]'), c = b && texts()[+b.dataset.i]; if (!c) return;
+  pick = pick === c.v ? null : c.v; renderTexts();
+  const row = pick != null && $('sc-other').querySelector('.to-row'); if (row) row.scrollIntoView({ block: 'nearest' });
 });
+$('sc-rows').addEventListener('input', e => {
+  const k = e.target.dataset.k; if (!k) return;
+  vals[k] = e.target.value; touched[k] = true; sideOf(e.target);
+  e.target.closest('.frow').classList.toggle('new', isNew(k)); renderTexts(); syncFill();
+});
+$('sc-form').addEventListener('submit', e => e.preventDefault());
 $('sc-fill').addEventListener('click', () => {
   // A batch's serial answers with its own message ("Serial 5 added", or that it's already there); fields are counted.
   let said = '', n = 0;
-  sugg.filter(s => s.on).forEach(s => { const m = Q.set(s.k, s.v); if (typeof m === 'string') said = m; else n++; });
-  Q.toast([said, n ? Q.fmt(Q.L().filled, { n }) : ''].filter(Boolean).join(' ')); sc.close();
+  rowKeys().filter(isNew).forEach(k => {
+    const m = Q.set(k, Q.CAPS.has(k) ? val(k).toUpperCase() : val(k));
+    if (typeof m === 'string') said = m; else n++;
+  });
+  Q.toast([said, n ? (n === 1 ? Q.L().filled1 : Q.fmt(Q.L().filled, { n })) : ''].filter(Boolean).join(' ')); sc.close();
 });
+const flip = () => zoom(!$('sc-shot').classList.contains('zoom'));
+$('sc-zoom').addEventListener('click', flip);
+$('sc-img').addEventListener('click', flip); // a tap; a long press stays the phone's, to select text in the photo
 $('sc-retake').addEventListener('click', () => shoot(sc));
 $('sc-deep').addEventListener('click', () => run('default'));
 sc.addEventListener('close', () => {
-  seq++; // drop a reading still in progress
+  seq++; // drop a reading still in progress: opened again, the photo is read again
   if (ctl) { ctl.abort(); ctl = null; }
-  ed.appendChild(cam);
-  if (url) { URL.revokeObjectURL(url); url = ''; $('sc-img').removeAttribute('src'); }
+  ed.appendChild(cam); pick = null;
+});
+ed.addEventListener('close', () => { // the photo was this item's
+  if (url) URL.revokeObjectURL(url);
+  url = ''; orig = photo = null; keptRun = -1; read = false; codes = []; sugg = []; extra = [];
+  $('sc-img').removeAttribute('src');
 });
 }

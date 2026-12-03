@@ -129,13 +129,36 @@ dialog::backdrop{background:rgba(16,20,24,.55)}
 .status{display:flex;align-items:center;gap:10px;margin:14px 0 6px;font-weight:700}
 .spin{width:18px;height:18px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--ink);animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(1turn)}}
-.sug{list-style:none;margin:8px 0 0;padding:0;border-top:1px solid var(--line)}
-.sug li{border-bottom:1px solid var(--line)}
-.sug label{display:grid;grid-template-columns:auto 7.5em minmax(0,1fr);align-items:center;gap:10px;padding:10px 2px;cursor:pointer;min-height:48px}
-.sug input{width:22px;height:22px;min-height:0;margin:0;accent-color:var(--ink)}
-.sug span{font-size:14px;color:var(--mute);font-weight:600}
-.sug bdi{font-weight:800;overflow-wrap:anywhere;letter-spacing:.02em}
-.sug .was{display:block;font-size:13px;color:var(--mute);font-weight:500;letter-spacing:0}
+/* label sheet: one photo fills several fields. A text from the photo is tapped, then its field. */
+.shotw{position:relative}
+.shots{border-radius:12px;background:var(--panel)}
+.shotw.zoom .shots{max-height:58svh;overflow:auto;overscroll-behavior:contain}
+.shotw.zoom .shot{width:240%;max-width:none;max-height:none;border-radius:0}
+.shot{cursor:zoom-in}
+.shotw.zoom .shot{cursor:zoom-out}
+.zoomb{position:absolute;bottom:8px;inset-inline-end:8px;width:36px;height:36px;border-radius:10px;background:color-mix(in srgb,var(--bg) 75%,transparent);border:1.5px solid var(--line)}
+.zoomb svg{width:20px;height:20px}
+.zoomb[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.frows{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px}
+.frow{display:grid;grid-template-columns:6.8em minmax(0,1fr);gap:10px;align-items:center}
+.frow label{font-size:14px;font-weight:700;color:var(--mute);line-height:1.25}
+.frow input{font-weight:700;letter-spacing:.02em}
+.frow.new label{color:var(--ink)}
+.frow.new input{border-color:var(--ink);background:color-mix(in srgb,var(--yel) 24%,var(--field))}
+.frow.flash input{animation:flash .9s ease-out}
+@keyframes flash{from{box-shadow:0 0 0 5px var(--yel)}to{box-shadow:0 0 0 5px transparent}}
+.chip[aria-expanded=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.used{border-style:dashed}
+.chip .to{margin-inline-start:8px;font-size:13px;color:var(--mute)}
+.chip[aria-expanded=true] .to{color:inherit}
+.to-row{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;padding:10px;border-radius:12px;background:var(--panel)}
+.to-row p{flex-basis:100%;margin:0 2px 2px;font-size:14px;font-weight:700}
+#sc{scroll-padding:76px 0 calc(130px + env(safe-area-inset-bottom,0px))}
+/* the iPhone's own Scan Text: no photo, straight into the field */
+.tip{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;margin:0 0 16px;padding:10px 4px 10px 12px;border:1.5px dashed var(--line);border-radius:12px;background:var(--panel);font-size:14px;line-height:1.45}
+.tip>svg{width:22px;height:22px;margin-top:1px}
+.tip p{margin:0}
+.tip .ib{width:36px;height:36px;margin:-6px 0}
 pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 Heebo,Manrope,system-ui,sans-serif;max-height:50svh;overflow:auto;user-select:all}
 .toast{position:fixed;inset:auto;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));margin:0;border:0;overflow:visible;z-index:50;display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);padding:10px 10px 10px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.18);opacity:0;pointer-events:none;transform:translate(-50%,16px);transition:opacity .18s,transform .18s}
 .toast.on{opacity:1;transform:translate(-50%,0)}
@@ -170,7 +193,7 @@ input[aria-invalid=true]{border-color:var(--err)}
 .btn.cam{background:var(--yel);color:#101418;border-color:var(--ink)}
 #ed{scroll-padding:76px 0 calc(100px + env(safe-area-inset-bottom,0px))}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-@media(prefers-reduced-motion:reduce){.toast{transition:none}.spin{animation-duration:2.4s}}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}.spin{animation-duration:2.4s}.frow.flash input{animation:none}}
 </style>
 </head>
 <body>
@@ -229,6 +252,11 @@ input[aria-invalid=true]{border-color:var(--err)}
       <button type="button" id="m-one" aria-pressed="true" data-t="modeOne">פריט בודד</button>
       <button type="button" id="m-batch" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="9" rx="2"/><path d="M6 7h12M9 3.5h6"/></svg><span data-t="modeBatch">אצווה</span></button>
     </div>
+    <div class="tip" id="tip-live" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8 10h8M8 14h5"/></svg>
+      <p data-t="liveTip"></p>
+      <button type="button" class="ib" id="tip-live-x" data-ta="tipHide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+    </div>
     <div class="btop" id="b-top" hidden>
       <p class="small" data-t="batchHint"></p>
       <button type="button" class="chip like" id="b-like" hidden></button>
@@ -245,8 +273,7 @@ input[aria-invalid=true]{border-color:var(--err)}
           <button type="button" class="scan" data-scan="serial" data-ta="scanNext"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button></div>
         <button type="button" class="btn" id="u-add" data-ta="addUnit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       </div>
-    </div>
-    <p class="small" data-t="liveText">אפשר גם לגעת בשדה ולבחור ״סריקת טקסט״ של הטלפון.</p></form>
+    </div></form>
   <div class="df">
     <label class="keep" id="ed-keepl"><input type="checkbox" id="ed-keep"><span data-t="keep">הפריט הבא עם אותם פרטים</span></label>
     <button type="button" class="btn cam" id="ed-cam" data-scan="serial" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span data-t="nextSerial">הסריאל הבא</span></button>
@@ -260,14 +287,17 @@ input[aria-invalid=true]{border-color:var(--err)}
   <div class="dh"><div><h2 id="sc-h" data-t="scanTitle">קריאת מדבקה</h2><p id="sc-for"></p></div>
     <button type="button" class="ib" data-close><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr" data-t="close">סגירה</span></button></div>
   <div class="db">
-    <img id="sc-img" class="shot" alt="">
+    <div class="shotw" id="sc-shot">
+      <div class="shots" id="sc-scroll" dir="ltr"><img id="sc-img" class="shot" alt=""></div>
+      <button type="button" class="ib zoomb" id="sc-zoom" aria-pressed="false" data-ta="zoomA"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M10.5 8v5M8 10.5h5"/></svg></button>
+    </div>
     <div class="status" id="sc-status"></div>
-    <ul class="sug" id="sc-sug"></ul>
+    <form id="sc-form" novalidate><ul class="frows" id="sc-rows"></ul></form>
     <div id="sc-otherWrap" hidden><p class="small" id="sc-otherH"></p><div class="chips" id="sc-other"></div></div>
   </div>
   <div class="df">
     <button type="button" class="btn pri" id="sc-fill" data-t="fill">מילוי</button>
-    <button type="button" class="btn" id="sc-retake" data-t="retake">צילום מחדש</button>
+    <button type="button" class="btn" id="sc-retake" data-t="retake">צילום חדש</button>
     <button type="button" class="btn quiet" id="sc-deep" data-t="deep">קריאה זהירה יותר</button>
   </div>
 </dialog>
