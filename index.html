@@ -170,8 +170,16 @@ pre{margin:0;padding:14px;border-radius:12px;background:var(--panel);white-space
 .toast.up{bottom:auto;top:calc(12px + env(safe-area-inset-top,0px))}
 .toast button{all:unset;cursor:pointer;padding:6px 8px;border-radius:8px;font-weight:800;text-decoration:underline;color:light-dark(#ffd84a,#101418)}
 .toast.on button{pointer-events:auto}
-.keep{flex:1 1 100%;display:flex;align-items:center;gap:10px;min-height:40px;font-size:14px;font-weight:600;cursor:pointer}
-.keep input{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--ink)}
+/* what the next item keeps: two chips, either, both or neither */
+.keep{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-height:40px;font-size:14px;font-weight:600}
+.keep .chip{min-height:34px}
+/* label sheet, on an iPhone: one Scan Text of the whole label into this box, and its lines go to the fields */
+.txtw{margin:0 0 16px}
+.txth{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px}
+.txth label{font-size:14px;font-weight:700}
+.txth .ib{width:36px;height:36px}
+.txtw .small{margin:2px 2px 8px;line-height:1.45}
+#sc-txt{min-height:92px;font-weight:600;letter-spacing:.02em}
 /* batch: several identical items, shared details once and a numbered list of serials */
 .seg{display:flex;gap:4px;padding:3px;margin:0 0 16px;border:1.5px solid var(--line);border-radius:12px}
 .seg button{all:unset;box-sizing:border-box;flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 10px;border-radius:9px;font-weight:700;font-size:15px;color:var(--mute);cursor:pointer;text-align:center}
@@ -280,7 +288,9 @@ input[aria-invalid=true]{border-color:var(--err)}
       </div>
     </div></form>
   <div class="df">
-    <label class="keep" id="ed-keepl"><input type="checkbox" id="ed-keep"><span data-t="keep">הפריט הבא עם אותם פרטים</span></label>
+    <div class="keep" id="ed-keepl" role="group" aria-labelledby="ed-keeph"><span id="ed-keeph" data-t="keepH">הפריט הבא שומר:</span>
+      <button type="button" class="chip" id="keep-owner" aria-pressed="false" data-t="keepOwner">בעלים</button>
+      <button type="button" class="chip" id="keep-dev" aria-pressed="false" data-t="keepDev" data-ta="keepDevA">פרטי המכשיר</button></div>
     <button type="button" class="btn cam" id="ed-cam" data-scan="serial" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span data-t="nextSerial">הסריאל הבא</span></button>
     <button type="button" class="btn pri" id="ed-next" data-t="saveNext">שמירה והוספת עוד</button>
     <button type="button" class="btn" id="ed-save">שמירה וסיום</button>
@@ -292,6 +302,12 @@ input[aria-invalid=true]{border-color:var(--err)}
   <div class="dh"><div><h2 id="sc-h" data-t="scanTitle">קריאת מדבקה</h2><p id="sc-for"></p></div>
     <button type="button" class="ib" data-close><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span class="sr" data-t="close">סגירה</span></button></div>
   <div class="db">
+    <div class="txtw" id="sc-txtw" hidden>
+      <div class="txth"><label for="sc-txt" data-t="txtL">טקסט מהמדבקה</label>
+        <button type="button" class="ib" id="sc-txtx" data-ta="txtX" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button></div>
+      <p class="small" id="sc-txth"></p>
+      <textarea id="sc-txt" rows="3" dir="auto" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    </div>
     <div class="shotw" id="sc-shot">
       <div class="shots" id="sc-scroll" dir="ltr"><img id="sc-img" class="shot" alt=""></div>
       <button type="button" class="ib zoomb" id="sc-zoom" aria-pressed="false" data-ta="zoomA"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5M10.5 8v5M8 10.5h5"/></svg></button>

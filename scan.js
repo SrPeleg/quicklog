@@ -1,12 +1,15 @@
-// QuickLog scanner: one photo of a label fills several fields. Every value shows in the sheet first, to fix or move.
-// In Claude, Claude reads the label (sample capability), plus native barcode reading where the browser has it.
+// QuickLog scanner: one label fills several fields. Every value shows in the sheet first, to fix or move.
+// On an iPhone the sheet has a box for the phone's own Scan Text: the whole label goes in at once, in the phone's
+// reading, and its lines are sorted into the fields. Outside Claude it's the first thing the sheet offers.
+// A photo: in Claude, Claude reads it (sample capability), plus native barcode reading where the browser has it.
 // Anywhere else (GitHub Pages, the local server) the phone reads it itself: barcodes with BarcodeDetector or a
 // WebAssembly polyfill, and text with Tesseract.js. Both load on first use, pinned and checked by integrity hash.
 {
 const Q = window.QL, $ = id => document.getElementById(id);
-const cam = $('cam'), sc = $('sc'), ed = $('ed');
+const cam = $('cam'), sc = $('sc'), ed = $('ed'), tbox = $('sc-txt');
 const LOCAL = !(window.claude && window.claude.use);
 const BD = 'BarcodeDetector' in window;
+const TXT = Q.ios, FIRST = Q.txtFirst; // the Scan Text box shows; it comes before the camera
 const LIB = {
   ocr: ['https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js', 'sha384-2BQ3U3OdKOb0Uczxqr41I9UvZkzr4V9Hv8uSzMMZAlmhsFClvdZX5wi5fDCzG+tM'],
   bar: ['https://cdn.jsdelivr.net/npm/barcode-detector@3.2.4/dist/iife/polyfill.js', 'sha384-r9PxvVuN5iIz5zM9Wm4glRliPYRrhDrrLx43NbCypdQkeybvey7/AlFyVvPYXZ+X']
@@ -18,7 +21,12 @@ let sample = null, canImg = false, denied = false, target = null, ctl = null, se
 // The photo: the camera's file (barcodes are read at full size), a smaller copy for text, and which opening of the item sheet it's for.
 let orig = null, photo = null, url = '', keptRun = -1;
 // What was read: barcodes, values found for fields, other texts. read: this photo has been read.
-let codes = [], sugg = [], extra = [], read = false;
+// The values and texts come from the photo (p…) and from the Scan Text box (t…); sugg and extra are the two together.
+let codes = [], sugg = [], extra = [], read = false, psugg = [], pextra = [], tsugg = [], textra = [];
+// Which opening of the item sheet the box's text is for, and whether the status line shows a reading in progress.
+// tw: typing, sorted when it pauses. tc: a Scan Text just put in, sorted a moment after.
+let txtRun = -1, busy = false, tw = 0, tc = 0;
+const stopTimers = () => { clearTimeout(tw); clearTimeout(tc); tw = tc = 0; };
 // The sheet: the values it will fill in, the rows the person changed, and the text waiting for its field.
 let vals = {}, touched = {}, pick = null;
 // Text selected in the photo by touch and hold (the iPhone's Live Text): the text, whether it's selected now, and when it stopped being.
@@ -101,8 +109,10 @@ function textReader() {
 const LBL = [
   ['serial', /(?:\bSERVICE\s*TAG\b(?:\s*\(\s*S\s*\/\s*N\s*\))?|\bSERIAL(?:\s*(?:NO|NUMBER|NUM)\b)?|\bSER\.?\s*NO\b|\b[S5]\s*[\/|Il1]\s*N\b|\bSN\b)\s*[.:#\-]*\s*([A-Z0-9][A-Z0-9\-]{3,30})/i],
   ['pn', /(?:\bD?P\s*[\/|Il1]\s*N\b|\bPN\b|\bPART\s*(?:NO|NUMBER)\b|\bPRODUCT\s*(?:NO|NUMBER|CODE)\b|\bPROD\.?\s*NO\b|\bMTM\b|\bSKU\b|\bMODEL\s*CODE\b)\s*[.:#\-]*\s*([A-Z0-9][A-Z0-9#\-\/.]{2,30})/i],
-  ['model', /(?:\bMODEL\b(?!\s*CODE)(?:\s*(?:NO|NAME|NUMBER)\b)?|\bM\s*\/\s*N\b|\bMOD\.)\s*[.:#\-]*\s*([A-Z0-9][^\n]{1,40})/i]
+  ['model', /(?:\bMODEL\b(?!\s*CODE)(?:\s*(?:NO|NAME|NUMBER)\b)?|\bM\s*\/\s*N\b|\bMOD\.)\s*[.:#\-]*\s*([A-Z0-9][^\n]{1,40})/i],
+  ['warranty', /\bWARRANTY\b(?:\s*(?:CODE|PERIOD|TERM))?\s*[.:#\-]*\s*([A-Z0-9][^\n]{0,30})/i]
 ];
+const NEXT = /\s+(?=(?:SERVICE\s*TAG|SERIAL|SER\.?\s*NO|[S5]\s*\/\s*N|SN|D?P\s*\/\s*N|PN|PART\s*(?:NO|NUMBER)|PRODUCT|MTM|SKU|MODEL|M\s*\/\s*N|WARRANTY|MADE\s+IN)\b)/i;
 const UNIT = /^\d+([.,]\d+)?(V|A|W|HZ|MA|MAH|KG|G|MM|CM|IN|%)$/;
 const rank = s => (/[A-Z]/.test(s) ? 2 : 0) + (s.length >= 7 && s.length <= 14 ? 1 : 0);
 const words = txt => [...new Set(txt.toUpperCase().split(/[\s,;:()[\]{}"'<>]+/).map(s => s.replace(/^[^A-Z0-9]+|[^A-Z0-9#]+$/g, '')))]
@@ -114,11 +124,13 @@ function fromText(text, t) {
   const add = (k, v) => { if (v && !Q.skip(k) && !out.some(s => s.k === k)) out.push({ k, v }); };
   LBL.forEach(([k, re]) => {
     const m = txt.match(re); if (!m) return;
-    let v = m[1].replace(/\s{2,}/g, ' ').replace(/[\s.:;,\-]+$/, '').trim();
-    if (k !== 'model') { // a barcode is exact, while OCR mixes up 0/O, 1/I and 5/S
+    let v = m[1].replace(/\s{2,}/g, ' ');
+    if (!Q.CAPS.has(k)) v = v.split(NEXT)[0]; // a label read as one line: the model ends where the next label starts
+    v = v.replace(/[\s.:;,\-]+$/, '').trim();
+    if (Q.CAPS.has(k)) { // a barcode is exact, while OCR mixes up 0/O, 1/I and 5/S
       v = v.toUpperCase(); const c = codes.find(x => norm(x) === norm(v)); if (c) v = c.toUpperCase();
     }
-    if (v.length >= 3) add(k, v.slice(0, 120));
+    if (v.length >= (k === 'warranty' ? 2 : 3)) add(k, v.slice(0, 120)); // a warranty can be as short as "3Y"
   });
   const mk = /hewlett/i.test(txt) ? 'HP' : Q.MAKERS.find(n => new RegExp('(^|[^A-Za-z0-9])' + n + '($|[^A-Za-z0-9])', n.length <= 2 ? '' : 'i').test(txt));
   if (mk) add('maker', mk);
@@ -206,8 +218,9 @@ function texts() { // barcodes first: they're exact
   codes.forEach(v => add(v, Q.L().barcode)); sugg.forEach(s => add(s.v)); extra.forEach(x => add(x.v));
   return out.slice(0, 24);
 }
-function status(text, busy) {
-  $('sc-status').innerHTML = (busy ? '<span class="spin" aria-hidden="true"></span>' : '') + '<span>' + Q.esc(text) + '</span>';
+function status(text, b) {
+  busy = !!b;
+  $('sc-status').innerHTML = text ? (b ? '<span class="spin" aria-hidden="true"></span>' : '') + '<span>' + Q.esc(text) + '</span>' : '';
 }
 function prefill() { // a value found for a field goes in when that field is empty, or when the photo was taken for it
   rowKeys().forEach(k => {
@@ -216,7 +229,28 @@ function prefill() { // a value found for a field goes in when that field is emp
     vals[k] = s && (k === target || !Q.get(k)) ? s.v : '';
   });
 }
-function results(s, ex, done) { sugg = s || []; extra = ex || []; if (done !== false) read = true; prefill(); render(); }
+function combine() { // the box's values first: they're the phone's own reading
+  sugg = tsugg.concat(psugg.filter(s => !tsugg.some(t => t.k === s.k)));
+  extra = textra.concat(pextra);
+}
+function sortTxt() { const s = tbox.value.trim() ? fromText(tbox.value, target) : []; tsugg = s; textra = s.extra || []; } // like a label read from a photo
+function results(s, ex, done) { psugg = s || []; pextra = ex || []; if (done !== false) read = true; sortTxt(); combine(); prefill(); render(); } // a photo's
+function fit() { tbox.style.height = ''; if (tbox.scrollHeight > tbox.clientHeight) tbox.style.height = Math.min(tbox.scrollHeight + 4, 230) + 'px'; } // the whole scan in view
+function readTxt() { // the box's lines, sorted into fields
+  const v = tbox.value;
+  sortTxt(); combine(); prefill(); render();
+  $('sc-txtx').hidden = !v.trim(); fit();
+  if (busy) return; // a photo is being read: its line stays until it's done
+  const l = Q.L();
+  if (!v.trim()) { if (!url) status('', false); return; }
+  status(rowKeys().some(isNew) ? l.tFound : texts().length ? l.found : l.tNone, false); // something to fill in, or only texts to place
+}
+function dropPhoto() {
+  if (url) URL.revokeObjectURL(url);
+  url = ''; orig = photo = null; keptRun = -1; read = false; codes = []; psugg = []; pextra = [];
+  $('sc-img').removeAttribute('src');
+}
+function dropText() { stopTimers(); tbox.value = ''; tsugg = []; textra = []; txtRun = -1; }
 function render() { renderRows(); renderTexts(); syncFill(); }
 function renderRows() {
   const l = Q.L(), keys = rowKeys(), box = $('sc-rows');
@@ -265,7 +299,7 @@ function place(k) { const v = pick; pick = null; put(k, v); } // the text waitin
 function heldValue() { // "S/N: 5CD…" gives 5CD…, and the field its label names
   for (const [k, re] of LBL) {
     const m = held.match(re);
-    if (m && m.index === 0 && !Q.skip(k)) return { v: m[1].replace(/[\s.:;,\-]+$/, '').trim(), k };
+    if (m && m.index === 0 && !Q.skip(k)) return { v: m[1].split(NEXT)[0].replace(/[\s.:;,\-]+$/, '').trim(), k };
   }
   const s = sugg.find(x => x.v.toUpperCase() === held.toUpperCase());
   return { v: held, k: s ? s.k : '' };
@@ -290,37 +324,61 @@ function zoom(on) { // larger, to read the label by eye; it scrolls inside its f
   const s = $('sc-scroll');
   if (on) requestAnimationFrame(() => { s.scrollLeft = (s.scrollWidth - s.clientWidth) / 2; s.scrollTop = (s.scrollHeight - s.clientHeight) / 2; });
 }
-function open(fresh) {
+function open() {
   const l = Q.L();
   $('sc-for').textContent = Q.fmt(l.scanFor, { f: Q.label(target) });
   $('sc-img').alt = Q.label(target);
   vals = {}; touched = {}; pick = null; held = ''; heldIn = false; zoom(false);
-  if (fresh) { codes = []; sugg = []; extra = []; read = false; }
-  prefill(); render(); renderHeld();
+  $('sc-txtw').hidden = !TXT; $('sc-shot').hidden = !url; // no photo yet: the box, and a button for one
+  $('sc-retake').textContent = url ? l.retake : l.takePhoto;
+  if (!url) $('sc-deep').hidden = true;
+  busy = false; readTxt(); renderHeld();
   if (!sc.open) sc.showModal();
-  sc.scrollTop = 0;
-  if (read) status(l.kept, false); else run('quick');
+  sc.scrollTop = 0; fit(); // laid out only now
+  if (url) { if (!read) run('quick'); else if (!tbox.value.trim()) status(l.kept, false); }
+  else if (TXT && !tbox.value.trim()) tbox.focus(); // the keyboard comes up: the next tap in the box opens its menu
 }
 
 function shoot(fromDialog) {
   fromDialog.appendChild(cam); // keep the input inside the top dialog so the picker isn't blocked
   cam.value = ''; cam.click();
+  if (LOCAL) { textReader().catch(() => {}); if (!BD) lib('bar').catch(() => {}); } // get the readers ready while the photo is taken
 }
-ed.addEventListener('click', e => { // field cameras, and in a batch the next-serial cameras
+ed.addEventListener('click', e => { // field buttons, and in a batch the next-serial buttons
   const b = e.target.closest('[data-scan]'); if (!b) return;
   target = b.dataset.scan;
-  // The item's label photo serves its other fields too. A batch's next serial is another laptop: always a new photo.
-  if (photo && keptRun === Q.run() && !(Q.batch() && target === 'serial')) { open(false); return; }
+  // The item's label (photo, scanned text) serves its other fields too. A batch's next serial is another laptop: a new start.
+  const another = Q.batch() && target === 'serial';
+  if (another || keptRun !== Q.run()) dropPhoto();
+  if (another || txtRun !== Q.run()) dropText();
+  if (photo || FIRST) { open(); return; } // on an iPhone outside Claude, Scan Text first: a photo is a button away
   shoot(ed);
-  if (LOCAL) { textReader().catch(() => {}); if (!BD) lib('bar').catch(() => {}); } // get the readers ready while the photo is taken
 });
 cam.addEventListener('change', async () => {
   const f = cam.files && cam.files[0]; if (!f || !target) return;
-  orig = f; photo = await shrink(f); keptRun = Q.run();
-  if (url) URL.revokeObjectURL(url);
+  const r = Q.run(), p = await shrink(f);
+  dropPhoto();
+  orig = f; photo = p; keptRun = r;
   url = URL.createObjectURL(photo); $('sc-img').src = url;
-  open(true);
+  open();
 });
+// The box: Scan Text shows what it sees as it goes (a composition), and puts it in for good on Insert. A scan or a paste
+// is sorted at once, a new line is left for the next one, and the keyboard goes so the fields show; typing is sorted as it pauses.
+function scanned() {
+  stopTimers();
+  if (tbox.value.trim() && !/\n$/.test(tbox.value)) tbox.value += '\n';
+  readTxt(); tbox.blur();
+}
+tbox.addEventListener('input', e => {
+  txtRun = Q.run();
+  if (e.isComposing || tc) return; // Scan Text previewing, or just put in (browsers order the last events differently)
+  clearTimeout(tw);
+  const d = e.data || '';
+  if (/^insert(FromPaste|FromDrop|ReplacementText|FromComposition)$/.test(e.inputType) || d.length >= 6 || /\n/.test(d)) scanned();
+  else tw = setTimeout(readTxt, 300);
+});
+tbox.addEventListener('compositionend', () => { stopTimers(); tc = setTimeout(scanned, 30); });
+$('sc-txtx').addEventListener('click', () => { dropText(); readTxt(); tbox.focus(); });
 $('sc-other').addEventListener('click', e => {
   const to = e.target.closest('[data-to]'); if (to) { place(to.dataset.to); return; }
   const b = e.target.closest('[data-i]'), c = b && texts()[+b.dataset.i]; if (!c) return;
@@ -373,11 +431,7 @@ $('sc-deep').addEventListener('click', () => run('default'));
 sc.addEventListener('close', () => {
   seq++; // drop a reading still in progress: opened again, the photo is read again
   if (ctl) { ctl.abort(); ctl = null; }
-  ed.appendChild(cam); pick = null; dropHeld();
+  stopTimers(); ed.appendChild(cam); pick = null; dropHeld();
 });
-ed.addEventListener('close', () => { // the photo was this item's
-  if (url) URL.revokeObjectURL(url);
-  url = ''; orig = photo = null; keptRun = -1; read = false; codes = []; sugg = []; extra = [];
-  $('sc-img').removeAttribute('src');
-});
+ed.addEventListener('close', () => { dropPhoto(); dropText(); }); // the label was this item's
 }

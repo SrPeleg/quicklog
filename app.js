@@ -24,6 +24,8 @@ const TYPES = ['desktop', 'laptop', 'monitor', 'projector', 'board', 'printer', 
 const MAKERS = ['Dell', 'HP', 'Lenovo', 'Acer', 'Asus', 'Apple', 'Microsoft', 'Samsung', 'LG', 'Epson', 'BenQ', 'Optoma', 'ViewSonic', 'Promethean', 'Canon', 'Brother', 'Cisco', 'Ubiquiti'];
 const LISTS = { maker: 'dl-maker', model: 'dl-model', owner: 'dl-owner', dept: 'dl-dept' };
 const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+// The iPhone's Live Text mark: on an iPhone outside Claude the field buttons open the label sheet's Scan Text box, not the camera.
+const LIVE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8 10h8M8 14h5"/></svg>';
 const TRASH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
 const NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg>';
 const COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>';
@@ -35,9 +37,10 @@ const unitsOf = it => (isBatch(it) ? it.units : []);
 const total = r => r.items.reduce((n, it) => n + Math.max(1, unitsOf(it).length), 0); // what the record counts: every unit
 
 // ---------- state: localStorage always, the viewer's private db when available ----------
-const S = { lang: '', recs: {}, gone: {}, recent: {} };
+// carry: what "Save and add another" brings to the next item (the owner, the device details), kept between visits.
+const S = { lang: '', recs: {}, gone: {}, recent: {}, carry: {} };
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
-['recs', 'gone', 'recent'].forEach(k => { if (!S[k] || typeof S[k] !== 'object') S[k] = {}; });
+['recs', 'gone', 'recent', 'carry'].forEach(k => { if (!S[k] || typeof S[k] !== 'object') S[k] = {}; });
 let lang = T[S.lang] ? S.lang : 'he';
 const L = () => T[lang];
 const saveLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
@@ -125,8 +128,8 @@ function fieldHTML(pfx, k) {
     ? '<textarea id="' + id + '" data-k="' + k + '" rows="2" dir="auto" placeholder="' + esc(ph) + '"></textarea>'
     : '<input id="' + id + '" data-k="' + k + '" type="' + (k === 'date' ? 'date' : 'text') + '" dir="auto"' + (LISTS[k] ? ' list="' + LISTS[k] + '"' : '')
       + (CAPS.has(k) ? ' class="caps" autocapitalize="characters" autocorrect="off" spellcheck="false"' : '') + ' placeholder="' + esc(ph) + '" enterkeyhint="next">';
-  const scan = pfx === 'i-' && SCAN.has(k) ? '<button type="button" class="scan" data-scan="' + k + '" aria-label="' + esc(l.scanTitle + ': ' + l.f[k]) + '">' + CAM + '</button>' : '';
-  const opts = k === 'type' ? TYPES.map(t => l.types[t]) : STICK.has(k) ? [l.yes, l.no] : null;
+  const scan = pfx === 'i-' && SCAN.has(k) ? '<button type="button" class="scan" data-scan="' + k + '" aria-label="' + esc(l.scanTitle + ': ' + l.f[k]) + '">' + (TXT_FIRST ? LIVE : CAM) + '</button>' : '';
+  const opts = k === 'type' ? TYPES.map(t => l.types[t]) : STICK.has(k) ? [l.yes, l.no, l.na] : k === 'owner' ? [l.na] : null;
   const chips = pfx === 'i-' && opts ? '<div class="chips">' + opts.map(v => '<button type="button" class="chip" data-set="' + k + '" data-v="' + esc(v) + '" aria-pressed="false">' + esc(v) + '</button>').join('') + '</div>' : '';
   const dup = k === 'serial' && pfx === 'i-' ? '<p class="small" id="dupnote" style="color:var(--err)" hidden></p>' : '';
   return '<div class="fld' + (pfx === 'i-' && WIDE.has(k) ? ' full' : '') + '"><label for="' + id + '">' + esc(l.f[k]) + '</label><div class="ctl">' + ctl + scan + '</div>' + chips + dup + '</div>';
@@ -239,9 +242,46 @@ const ed = $('ed');
 // The iPhone's own Scan Text reads a label straight into a field, no photo needed. The tip stays until it's hidden.
 // tipScan, not the first tip's tipLive: that tip didn't say Scan Text is inside AutoFill, so this one shows even where it was hidden.
 const IOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// Outside Claude nothing on the phone reads a photo well, so there the label sheet opens on its Scan Text box (scan.js).
+const TXT_FIRST = IOS && !(window.claude && window.claude.use);
 $('tip-live-x').addEventListener('click', () => { S.tipScan = 1; saveLocal(); $('tip-live').hidden = true; });
 // edBatch: the sheet holds a batch. edUnits: its serials while editing. edOmit: fields left out of it. edRun: which opening of the sheet.
-let edRec = null, edItem = null, edStart = '', edBatch = false, edUnits = [], edOmit = new Set(), edRun = 0;
+// edAuto: fields holding an automatic "Not relevant" (see pair).
+let edRec = null, edItem = null, edStart = '', edBatch = false, edUnits = [], edOmit = new Set(), edRun = 0, edAuto = {};
+
+// The owner and the class number sticker: a device has one or the other (a staff member's own laptop, or a classroom's).
+// Filling in one marks the other "Not relevant", until that's typed over or a chip is tapped. Clearing the first takes it away again.
+const PAIR = { owner: 'stClass', stClass: 'owner' };
+const isNA = v => Object.values(T).some(t => t.na === v);
+const real = (k, v) => !!v && !isNA(v) && !(k === 'stClass' && Object.values(T).some(t => t.no === v)); // "No class sticker" says nothing about an owner
+const shown = k => { const el = $('i-' + k); return !!el && !el.closest('.fld').hidden; }; // a batch can leave either out
+function mark(k) { // k's value decides whether the other field shows an automatic "Not relevant"
+  const o = PAIR[k]; if (!o || !shown(o)) return;
+  const el = $('i-' + o);
+  if (real(k, shown(k) ? $('i-' + k).value.trim() : '')) { if (!el.value.trim() || edAuto[o]) { el.value = L().na; edAuto[o] = true; } }
+  else if (edAuto[o]) { el.value = ''; delete edAuto[o]; }
+}
+const pair = k => { if (PAIR[k]) { delete edAuto[k]; mark(k); } }; // k was just set by hand
+const edited = k => { pair(k); itemInput(); };
+function autoNew() { // a new item's copied values: a copied "Not relevant" gives way like an automatic one, and an owner marks the class sticker
+  edAuto = {};
+  Object.keys(PAIR).forEach(k => { if (isNA($('i-' + k).value.trim())) edAuto[k] = true; });
+  Object.keys(PAIR).forEach(mark);
+}
+// An automatic "Not relevant" gives way when its field is tapped to type in, and comes back if nothing is typed.
+$('i-grid').addEventListener('focusin', e => { const k = e.target.dataset.k; if (edAuto[k] && isNA(e.target.value.trim())) { e.target.value = ''; syncChips(); } });
+$('i-grid').addEventListener('focusout', e => { const k = e.target.dataset.k; if (edAuto[k] && !e.target.value.trim()) { e.target.value = L().na; syncChips(); } });
+
+// What "Save and add another" brings to the next item: the owner, the device details, both or neither.
+const DEV = ['type', 'maker', 'model', 'pn', 'warranty'];
+function syncCarry() { ['owner', 'dev'].forEach(k => $('keep-' + k).setAttribute('aria-pressed', String(!!S.carry[k]))); }
+['owner', 'dev'].forEach(k => $('keep-' + k).addEventListener('click', () => { S.carry[k] = S.carry[k] ? 0 : 1; saveLocal(); syncCarry(); }));
+const carried = it => {
+  const o = {};
+  if (S.carry.dev) DEV.forEach(k => { o[k] = it[k] || ''; });
+  if (S.carry.owner && real('owner', it.owner)) o.owner = it.owner; // a name, not "Not relevant"
+  return o;
+};
 function openEditor(rid, iid, preset, asBatch) {
   const r = S.recs[rid]; if (!r) return;
   const l = L(), i = r.items.findIndex(x => x.id === iid), it = i >= 0 ? r.items[i] : null;
@@ -255,7 +295,9 @@ function openEditor(rid, iid, preset, asBatch) {
   $('ed-del').hidden = !it;
   $('tip-live').hidden = !IOS || !!S.tipScan;
   $('ed-save').textContent = it ? l.save : l.saveDone; // a new item saves, then opens the WhatsApp message
-  syncMode(); itemInput();
+  syncMode();
+  if (it) edAuto = {}; else autoNew(); // an item opened again shows what was saved
+  itemInput();
   edStart = JSON.stringify(readItem());
   if (!ed.open) ed.showModal();
   ed.querySelector('.db').scrollTop = 0; ed.scrollTop = 0;
@@ -303,14 +345,16 @@ $('m-one').addEventListener('click', () => setMode(false));
 $('m-batch').addEventListener('click', () => setMode(true));
 $('b-omit').addEventListener('click', e => {
   const c = e.target.closest('[data-omit]'); if (!c) return;
-  if (edOmit.has(c.dataset.omit)) edOmit.delete(c.dataset.omit); else edOmit.add(c.dataset.omit);
+  const k = c.dataset.omit;
+  if (edOmit.has(k)) edOmit.delete(k); else edOmit.add(k);
   syncOmit();
+  if (PAIR[k]) { mark(k); mark(PAIR[k]); itemInput(); } // left out, it no longer marks the other one; back in, it does again
 });
 $('b-like').addEventListener('click', () => {
   const lb = S.lastBatch; if (!lb) return;
   SIMILAR.forEach(k => { $('i-' + k).value = lb[k] || ''; });
   edOmit = new Set(lb.omit || []);
-  syncOmit(); itemInput();
+  syncOmit(); autoNew(); itemInput();
 });
 
 // ---------- a batch's serials ----------
@@ -382,6 +426,7 @@ $('u-list').addEventListener('click', e => {
 
 function readItem() {
   const o = {}; ITEM.forEach(k => { o[k] = $('i-' + k).value.trim(); });
+  Object.keys(PAIR).forEach(k => { if (edAuto[k] && !o[k]) o[k] = L().na; }); // tapped into, nothing typed yet: still "Not relevant"
   o.serial = o.serial.toUpperCase(); o.pn = o.pn.toUpperCase();
   if (edBatch) {
     o.serial = '';
@@ -396,12 +441,12 @@ function itemInput() {
   const j = s ? elsewhere(s) : -1;
   note.hidden = j < 0; if (j >= 0) note.textContent = fmt(L().dup, { n: j + 1 });
 }
-$('i-grid').addEventListener('input', itemInput);
+$('i-grid').addEventListener('input', e => edited(e.target.dataset.k));
 $('i-grid').addEventListener('click', e => {
   const c = e.target.closest('.chip[data-set]'); if (!c) return;
   const el = $('i-' + c.dataset.set);
   el.value = el.value.trim() === c.dataset.v ? '' : c.dataset.v;
-  itemInput();
+  edited(c.dataset.set);
 });
 // quiet: the editor was closed with X or Esc. Keep what was typed, and offer Undo instead of losing it.
 function saveItem(next, quiet) {
@@ -413,12 +458,12 @@ function saveItem(next, quiet) {
   if (i >= 0) r.items[i] = it; else r.items.push(it);
   if (v.units && SIMILAR.some(k => v[k])) { S.lastBatch = { omit: v.omit }; SIMILAR.forEach(k => { S.lastBatch[k] = v[k]; }); }
   remember(v); touch(r); persist(r.id); renderAll();
-  toast(fmt(L().saved, { n: total(r) }), quiet ? () => {
+  toast(fmt(L().saved, { n: countTxt(total(r)) }), quiet ? () => {
     const j = r.items.findIndex(x => x.id === it.id); if (j < 0) return;
     if (prev) r.items[j] = prev; else r.items.splice(j, 1);
     touch(r); persist(r.id); renderAll();
   } : null);
-  if (next) openEditor(r.id, null, $('ed-keep').checked ? lastSimilar(r) : null); else ed.close();
+  if (next) openEditor(r.id, null, carried(it)); else ed.close();
   return true;
 }
 const closeEditor = () => { if (JSON.stringify(readItem()) === edStart) ed.close(); else saveItem(false, true); };
@@ -444,10 +489,11 @@ function buildMsg(r) {
   const line = s => String(s).replace(/\n+/g, ' / ');
   r.items.forEach((it, i) => {
     // A batch: its shared details once, then its serials as a numbered list. One serial reads as a single item.
+    // The heading is the number and the type; manufacturer and model get a line each, like the other fields.
     const us = unitsOf(it), many = us.length > 1, v = Object.assign({}, it);
     if (us.length === 1) { v.serial = us[0].serial; v.notes = [it.notes, us[0].note].filter(Boolean).join(' · '); }
-    out.push('', '*' + (i + 1) + '. ' + (itemTitle(it) || fmt(l.itemN, { n: i + 1 })) + (many ? ' · ' + fmt(l.unitsN, { n: us.length }) : '') + '*');
-    ['serial', 'pn', 'warranty', 'owner', 'stUser', 'stBranch', 'stClass', 'notes'].forEach(k => { if (v[k]) out.push(l.f[k] + ': ' + line(v[k])); });
+    out.push('', '*' + (i + 1) + '. ' + (it.type || l.item) + (many ? ' · ' + fmt(l.unitsN, { n: us.length }) : '') + '*');
+    ['maker', 'model', 'serial', 'pn', 'warranty', 'owner', 'stUser', 'stBranch', 'stClass', 'notes'].forEach(k => { if (v[k]) out.push(l.f[k] + ': ' + line(v[k])); });
     if (many) { out.push(l.unitsH + ':'); us.forEach((u, j) => out.push((j + 1) + '. ' + (u.serial || l.noSerial) + (u.note ? ' – ' + line(u.note) : ''))); }
   });
   return out.join('\n');
@@ -528,7 +574,8 @@ function applyLang() {
   document.querySelectorAll('[data-t]').forEach(el => { if (l[el.dataset.t] != null) el.textContent = l[el.dataset.t]; });
   document.querySelectorAll('[data-tp]').forEach(el => { el.placeholder = l.ph[el.dataset.tp] || ''; });
   document.querySelectorAll('[data-ta]').forEach(el => { el.setAttribute('aria-label', l[el.dataset.ta] || ''); });
-  $('tip-live-p').innerHTML = esc(l.liveTip).replace(/\*([^*]+)\*/g, '<b>$1</b>'); // *AutoFill*: the phone's own menu names, in bold
+  const bold = s => esc(s).replace(/\*([^*]+)\*/g, '<b>$1</b>'); // *AutoFill*: the phone's own menu names, in bold
+  $('tip-live-p').innerHTML = bold(l.liveTip); $('sc-txth').innerHTML = bold(l.txtHow);
   document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
   buildGrid('n-grid', 'n-', REC); buildGrid('r-grid', 'r-', REC); buildGrid('i-grid', 'i-', ITEM);
   syncMode(); // the item fields were rebuilt: hide a batch's serial and left-out fields again
@@ -545,15 +592,18 @@ window.QL = {
   get: k => { const el = edBatch && k === 'serial' ? $('u-next') : $('i-' + k); return el ? el.value.trim() : ''; },
   set: (k, v) => {
     if (edBatch && k === 'serial') return addUnit(v).msg;
-    const el = $('i-' + k); if (el) { el.value = v; itemInput(); }
+    const el = $('i-' + k); if (el) { el.value = v; edited(k); }
   },
   skip: k => edBatch && edOmit.has(k), // left out of this batch: not offered from a label
   run: () => edRun, // which opening of the item sheet: a label photo belongs to one item
   batch: () => edBatch,
-  ios: IOS
+  ios: IOS,
+  txtFirst: TXT_FIRST
 };
+if (TXT_FIRST) document.querySelectorAll('#b-units .scan svg, #ed-cam svg').forEach(s => { s.outerHTML = LIVE; }); // a batch's next-serial buttons too
 
 renderLists();
+syncCarry();
 applyLang();
 
 // ---------- Home Screen app: opens without signal (sw.js), and asks the phone to keep its records ----------
