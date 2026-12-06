@@ -1,6 +1,6 @@
 // QuickLog scanner: one label fills several fields. Every value shows in the sheet first, to fix or move.
-// On an iPhone the sheet has a box for the phone's own Scan Text: the whole label goes in at once, in the phone's
-// reading, and its lines are sorted into the fields. Outside Claude it's the first thing the sheet offers.
+// On an iPhone the sheet has a box for the phone's own Scan Text: what it puts in, in the phone's reading, is sorted
+// into the fields, and so are the other texts its camera showed before Insert. Outside Claude it's the first thing the sheet offers.
 // A photo: in Claude, Claude reads it (sample capability), plus native barcode reading where the browser has it.
 // Anywhere else (GitHub Pages, the local server) the phone reads it itself: barcodes with BarcodeDetector or a
 // WebAssembly polyfill, and text with Tesseract.js. Both load on first use, pinned and checked by integrity hash.
@@ -21,11 +21,16 @@ let sample = null, canImg = false, denied = false, target = null, ctl = null, se
 // The photo: the camera's file (barcodes are read at full size), a smaller copy for text, and which opening of the item sheet it's for.
 let orig = null, photo = null, url = '', keptRun = -1;
 // What was read: barcodes, values found for fields, other texts. read: this photo has been read.
-// The values and texts come from the photo (p…) and from the Scan Text box (t…); sugg and extra are the two together.
-let codes = [], sugg = [], extra = [], read = false, psugg = [], pextra = [], tsugg = [], textra = [];
+// The values and texts come from the photo (p…), the Scan Text box (t…) and what Scan Text's camera showed (c…);
+// sugg and extra are them all together.
+let codes = [], sugg = [], extra = [], read = false, psugg = [], pextra = [], tsugg = [], textra = [], csugg = [], cextra = [];
 // Which opening of the item sheet the box's text is for, and whether the status line shows a reading in progress.
 // tw: typing, sorted when it pauses. tc: a Scan Text just put in, sorted a moment after.
 let txtRun = -1, busy = false, tw = 0, tc = 0;
+// Scan Text previews the text in its yellow frame (a composition), which changes as the frame moves from text to text,
+// and Insert puts in whatever shows at that moment. Each text it showed, and for how long: for this item (cams), and for
+// the scan going on (saw; look: the text showing, since lookAt; pre: the box before the scan).
+let cams = new Map(), saw = new Map(), look = '', lookAt = 0, pre = null;
 const stopTimers = () => { clearTimeout(tw); clearTimeout(tc); tw = tc = 0; };
 // The sheet: the values it will fill in, the rows the person changed, and the text waiting for its field.
 let vals = {}, touched = {}, pick = null;
@@ -121,7 +126,7 @@ const words = txt => [...new Set(txt.toUpperCase().split(/[\s,;:()[\]{}"'<>]+/).
 const norm = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2');
 function fromText(text, t) {
   const out = [], txt = String(text || '').replace(/\r/g, '');
-  const add = (k, v) => { if (v && !Q.skip(k) && !out.some(s => s.k === k)) out.push({ k, v }); };
+  const add = (k, v, g) => { if (v && !Q.skip(k) && !out.some(s => s.k === k)) out.push(g ? { k, v, g } : { k, v }); }; // g: a guess
   LBL.forEach(([k, re]) => {
     const m = txt.match(re); if (!m) return;
     let v = m[1].replace(/\s{2,}/g, ' ');
@@ -135,7 +140,10 @@ function fromText(text, t) {
   const mk = /hewlett/i.test(txt) ? 'HP' : Q.MAKERS.find(n => new RegExp('(^|[^A-Za-z0-9])' + n + '($|[^A-Za-z0-9])', n.length <= 2 ? '' : 'i').test(txt));
   if (mk) add('maker', mk);
   const w = words(txt);
-  if (Q.CAPS.has(t)) add(t, (codes[0] || w[0] || '').toUpperCase()); // nothing labelled for this field: best guess
+  if (Q.CAPS.has(t)) { // nothing labelled for this field: best guess, but not a value another field's label already has
+    const used = new Set(out.map(s => s.v.toUpperCase()));
+    add(t, (codes.find(c => !used.has(c.toUpperCase())) || w.find(x => !used.has(x)) || '').toUpperCase(), true);
+  }
   const have = new Set(out.map(s => s.v).concat(codes));
   const lines = txt.split('\n').map(s => s.replace(/\s+/g, ' ').trim()).filter(s => s.length >= 3 && s.length <= 40 && /[A-Za-z0-9]/.test(s));
   out.extra = [...new Set(w.concat(lines))].filter(v => !have.has(v)).slice(0, 12).map(v => ({ v }));
@@ -229,11 +237,25 @@ function prefill() { // a value found for a field goes in when that field is emp
     vals[k] = s && (k === target || !Q.get(k)) ? s.v : '';
   });
 }
-function combine() { // the box's values first: they're the phone's own reading
-  sugg = tsugg.concat(psugg.filter(s => !tsugg.some(t => t.k === s.k)));
-  extra = textra.concat(pextra);
+// One value a field: the box's labelled ones first (what was put in), then the camera's, by their labels (so a frame that
+// moves on just as Insert is tapped doesn't lose the text it was on), then the box's guess, then the photo's. A guess the
+// camera spells the same way (0 for O and so on) keeps the box's spelling. Values that lose to another show as texts to place.
+function combine() {
+  const tg = tsugg.filter(s => s.g), same = s => tg.find(g => g.k === s.k && norm(g.v) === norm(s.v)) || s;
+  const pool = tsugg.filter(s => !s.g).concat(csugg.map(same), tg, psugg);
+  sugg = pool.filter((s, i) => pool.findIndex(o => o.k === s.k) === i);
+  extra = textra.concat(pool.filter(s => !sugg.includes(s) && !psugg.includes(s)).map(s => ({ v: s.v })), cextra, pextra);
 }
-function sortTxt() { const s = tbox.value.trim() ? fromText(tbox.value, target) : []; tsugg = s; textra = s.extra || []; } // like a label read from a photo
+const nk = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+function camTexts() { // the camera's texts, the longest shown first: each once, none inside another, none the box has
+  const box = nk(tbox.value), all = [...cams.keys()].sort((a, b) => cams.get(b) - cams.get(a)), keys = all.map(nk);
+  return all.filter((s, i) => keys[i].length >= 3 && !box.includes(keys[i])
+    && !keys.some((o, j) => j !== i && o.includes(keys[i]) && (o.length > keys[i].length || j < i))).slice(0, 8);
+}
+function sortTxt() { // like a label read from a photo: the box's text for this field, the camera's texts by their labels only
+  const s = tbox.value.trim() ? fromText(tbox.value, target) : []; tsugg = s; textra = s.extra || [];
+  const c = camTexts(), cs = c.length ? fromText(c.join('\n'), null) : []; csugg = cs; cextra = cs.extra || [];
+}
 function results(s, ex, done) { psugg = s || []; pextra = ex || []; if (done !== false) read = true; sortTxt(); combine(); prefill(); render(); } // a photo's
 function fit() { tbox.style.height = ''; if (tbox.scrollHeight > tbox.clientHeight) tbox.style.height = Math.min(tbox.scrollHeight + 4, 230) + 'px'; } // the whole scan in view
 function readTxt() { // the box's lines, sorted into fields
@@ -250,7 +272,10 @@ function dropPhoto() {
   url = ''; orig = photo = null; keptRun = -1; read = false; codes = []; psugg = []; pextra = [];
   $('sc-img').removeAttribute('src');
 }
-function dropText() { stopTimers(); tbox.value = ''; tsugg = []; textra = []; txtRun = -1; }
+function dropText() {
+  stopTimers(); tbox.value = ''; tsugg = []; textra = []; csugg = []; cextra = []; txtRun = -1;
+  cams = new Map(); saw = new Map(); look = ''; pre = null;
+}
 function render() { renderRows(); renderTexts(); syncFill(); }
 function renderRows() {
   const l = Q.L(), keys = rowKeys(), box = $('sc-rows');
@@ -364,20 +389,30 @@ cam.addEventListener('change', async () => {
 });
 // The box: Scan Text shows what it sees as it goes (a composition), and puts it in for good on Insert. A scan or a paste
 // is sorted at once, a new line is left for the next one, and the keyboard goes so the fields show; typing is sorted as it pauses.
+function seeing(t) { // the camera's text is now t ('' for none): the one before gets the time it showed
+  const at = performance.now();
+  if (look) saw.set(look, (saw.get(look) || 0) + at - lookAt);
+  look = String(t == null ? '' : t).trim(); lookAt = at;
+}
 function scanned() {
-  stopTimers();
+  stopTimers(); seeing('');
+  if (pre !== null && tbox.value === pre) return; // nothing went in (the camera closed, or saw nothing for a moment): it may go on
+  saw.forEach((ms, t) => cams.set(t, (cams.get(t) || 0) + ms)); saw = new Map(); pre = null; // what the camera showed joins the item's
   if (tbox.value.trim() && !/\n$/.test(tbox.value)) tbox.value += '\n';
   readTxt(); tbox.blur();
 }
 tbox.addEventListener('input', e => {
   txtRun = Q.run();
-  if (e.isComposing || tc) return; // Scan Text previewing, or just put in (browsers order the last events differently)
+  if (e.isComposing) { if (e.data != null) seeing(e.data); return; } // Scan Text previewing
+  if (tc) return; // just put in (browsers order the last events differently)
   clearTimeout(tw);
   const d = e.data || '';
   if (/^insert(FromPaste|FromDrop|ReplacementText|FromComposition)$/.test(e.inputType) || d.length >= 6 || /\n/.test(d)) scanned();
   else tw = setTimeout(readTxt, 300);
 });
-tbox.addEventListener('compositionend', () => { stopTimers(); tc = setTimeout(scanned, 30); });
+tbox.addEventListener('compositionstart', () => { if (pre === null) { pre = tbox.value; saw = new Map(); } seeing(''); });
+tbox.addEventListener('compositionupdate', e => seeing(e.data));
+tbox.addEventListener('compositionend', () => { seeing(''); stopTimers(); tc = setTimeout(scanned, 30); });
 $('sc-txtx').addEventListener('click', () => { dropText(); readTxt(); tbox.focus(); });
 $('sc-other').addEventListener('click', e => {
   const to = e.target.closest('[data-to]'); if (to) { place(to.dataset.to); return; }

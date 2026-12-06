@@ -575,7 +575,8 @@ function applyLang() {
   document.querySelectorAll('[data-tp]').forEach(el => { el.placeholder = l.ph[el.dataset.tp] || ''; });
   document.querySelectorAll('[data-ta]').forEach(el => { el.setAttribute('aria-label', l[el.dataset.ta] || ''); });
   const bold = s => esc(s).replace(/\*([^*]+)\*/g, '<b>$1</b>'); // *AutoFill*: the phone's own menu names, in bold
-  $('tip-live-p').innerHTML = bold(l.liveTip); $('sc-txth').innerHTML = bold(l.txtHow);
+  const live = s => bold(s).replace('{icon}', '<span class="ico">' + LIVE + '</span>'); // the Live Text button, as the camera shows it
+  $('tip-live-p').innerHTML = live(l.liveTip); $('sc-txth').innerHTML = live(l.txtHow);
   document.querySelectorAll('.lang button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === lang)));
   buildGrid('n-grid', 'n-', REC); buildGrid('r-grid', 'r-', REC); buildGrid('i-grid', 'i-', ITEM);
   syncMode(); // the item fields were rebuilt: hide a batch's serial and left-out fields again
